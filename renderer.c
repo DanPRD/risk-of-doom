@@ -18,9 +18,9 @@
 #define S_HEIGHT 1080
 
 // fixed timestep for physics/world objects
-#define TICK_RATE 128.0
+#define TICK_RATE 64.0
 #define DT 1.0 / TICK_RATE // delta time
-
+#define SIZE 25
 
 
 
@@ -114,16 +114,30 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
     return SDL_APP_CONTINUE;
 }
 
+int swap_rb(uint32_t color) {
+    int r = (color >> 16) & 0xFF;
+    int g = (color >> 8)  & 0xFF;
+    int b =  color        & 0xFF;
+    return (b << 16) | (0xff << 8) | r;
+}
+
+
 void render_pixels(Vector3 pos) {
     Uint64 tix = SDL_GetTicks();
     for (int y=0,i=0; y < T_HEIGHT; y++) {
 	for (int x=0; x < T_WIDTH; x ++, i++) {
-	    pixels[i] = (Uint32)(x*x + y*y + tix) | 0x000000ff;
-	    if (( SDL_abs(y-pos.y) < 25) & (SDL_abs(x-pos.x) < 25)) {
-		pixels[i] = 0xffffffff;
-	    } else {
-		pixels[i] = 0x000000ff;
-	    }
+	    int py = y + 240;
+	    int color = (Uint32)(x*py*py*3/4 + py*py*x*3/4 + tix*20) & 0x0000ffff;
+	    // render smoothed-location of player
+	    if (( SDL_abs(y-pos.y) < SIZE) & (SDL_abs(x-pos.x) < SIZE)) {
+		color = (color << 16) & 0xff0000ff;
+	    };
+
+	    // render ACTUAL location of player
+	    if (( SDL_abs(y-player.pos.y) == SIZE) & (SDL_abs(x-player.pos.x) < SIZE) | ( SDL_abs(x-player.pos.x) == SIZE) & (SDL_abs(y-player.pos.y) < SIZE) ) {
+		color = 0xff0000ff;
+	    };
+	    pixels[i] = color;
 	}
     }
 }
