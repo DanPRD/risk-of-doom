@@ -1,6 +1,4 @@
-#include <SDL3/SDL_init.h>
 #define SDL_MAIN_USE_CALLBACKS 1
-#include <math.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL_render.h>
@@ -14,6 +12,8 @@
 
 #define max(a, b) ({ __typeof__(a) _a = (a), _b = (b); _a > _b ? _a : _b; })
 #define min(a, b) ({ __typeof__(a) _a = (a), _b = (b); _a < _b ? _a : _b; })
+
+#define PI SDL_PI_F
 
 // texture size
 #define T_WIDTH 960
@@ -29,9 +29,9 @@
 #define DT 1.0 / TICK_RATE // delta time
 #define SIZE 25
 
-#define PLAYER_FOV M_PI / 3
+#define PLAYER_FOV PI / 3
 
-#define SCREEN_DIST (T_WIDTH/3.0) / (SDL_tan(PLAYER_FOV / 2.0))
+#define SCREEN_DIST (T_WIDTH/2.5) / (SDL_tan(PLAYER_FOV / 2.0))
 
 #define N_RAYS T_WIDTH
 #define HN_RAYS N_RAYS / 2
@@ -109,8 +109,8 @@ void cast_ray() {
 
     float x = player.pos.x;
     float y = player.pos.y;
-    float x_map = floor(player.pos.x);
-    float y_map = floor(player.pos.y);
+    float x_map = SDL_floor(player.pos.x);
+    float y_map = SDL_floor(player.pos.y);
     float angle = player.camera.yaw - player.camera.fov/2.0 + 0.0001;
     for (int ray=0; ray < T_WIDTH; ray++) {
 	float sin_a = SDL_sin(angle);
@@ -133,8 +133,8 @@ void cast_ray() {
 	float dx = delta_depth * cos_a;
 
 	for (int d=0; d < MAX_DEPTH; d++) {
-	    int tile_x = floor(x_hor);
-	    int tile_y = floor(y_hor);
+	    int tile_x = SDL_floor(x_hor);
+	    int tile_y = SDL_floor(y_hor);
 	    int idx = tile_x + (tile_y*WORLD_SIZE);
 	    if (tile_x < 0 || tile_x >= WORLD_SIZE ||
 		tile_y < 0 || tile_y >= WORLD_SIZE) {
@@ -166,8 +166,8 @@ void cast_ray() {
 	dy = delta_depth * sin_a;
 
 	for (int d=0; d < MAX_DEPTH; d++) {
-	    float tile_x = floor(x_vert);
-	    float tile_y = floor(y_vert);
+	    float tile_x = SDL_floor(x_vert);
+	    float tile_y = SDL_floor(y_vert);
 	    int idx = tile_x + (tile_y*WORLD_SIZE);
 	    if (tile_x < 0 || tile_x >= WORLD_SIZE ||
 		tile_y < 0 || tile_y >= WORLD_SIZE) {
@@ -197,14 +197,14 @@ void cast_ray() {
 	    int bottom = top + proj_height;
 	    int colour;
 	    if (p_y >= top && p_y <= bottom) {
-		Uint32 intensity = (0xFF / (1 + SDL_powf(depth, 5.0) * 0.00002));
+		Uint32 intensity = (0xFF / (1 + SDL_powf(depth, 5.0) * 0.0002));
 		colour = intensity * 0x01010100 | 0xFF;
 	    } else {
 		colour = 0x220000FF;
 	    }
 	    pixels[index] = colour;
 	}
-	printf("\n\nH: %f\nX:%f\nY:%f", proj_height, player.pos.x, player.pos.y);
+	printf("\n\nH: %f\nX:%f\nY:%f\n", proj_height, player.pos.x, player.pos.y);
 
 
 	angle += DELTA_ANGLE;
@@ -253,14 +253,14 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
 
     if(event->type == SDL_EVENT_KEY_DOWN && (event->key.key == SDLK_D)) {
 	printf("moving\n");
-	player.camera.yaw += M_PI/60;
+	player.camera.yaw += PI/60;
 	return SDL_APP_CONTINUE;
     }
 
 
     if(event->type == SDL_EVENT_KEY_DOWN && (event->key.key == SDLK_A)) {
 	printf("moving\n");
-	player.camera.yaw -= M_PI/60;
+	player.camera.yaw -= PI/60;
 	return SDL_APP_CONTINUE;
     }
 
@@ -282,14 +282,6 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
     }
     return SDL_APP_CONTINUE;
 }
-
-int swap_rb(uint32_t color) {
-    int r = (color >> 16) & 0xFF;
-    int g = (color >> 8)  & 0xFF;
-    int b =  color        & 0xFF;
-    return (b << 16) | (0xff << 8) | r;
-}
-
 
 void render_pixels(Vector3 pos) {
     Uint64 tix = SDL_GetTicks();
