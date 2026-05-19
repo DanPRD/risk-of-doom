@@ -1,5 +1,6 @@
 #pragma once
 
+#include <SDL3/SDL_stdinc.h>
 struct Vector3;
 struct Camera;
 struct Player;
@@ -15,3 +16,5 @@ void do_ticks();
 void render_pixels(struct Vector3 pos);
 
 void render_ontick();
+
+Uint32 shade_colour(Uint32 base, float intensity);
