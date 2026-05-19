@@ -1,3 +1,4 @@
+#include <SDL3/SDL_stdinc.h>
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -14,6 +15,10 @@
 #define T_HEIGHT 720
 #define HT_HEIGHT T_HEIGHT/2
 
+// world texture size
+#define WT_WIDTH 64
+#define WT_HEIGHT 64
+
 // screen size
 #define S_WIDTH 1920
 #define S_HEIGHT 1080
@@ -25,7 +30,7 @@
 // raycasting parameters
 #define PLAYER_FOV PI / 3
 #define WORLD_SIZE 16
-#define SCREEN_DIST (T_WIDTH/2.5) / (SDL_tan(PLAYER_FOV / 2.0))
+#define SCREEN_DIST (T_WIDTH/2.5) / (SDL_tan(PLAYER_FOV / 2))
 #define N_RAYS T_WIDTH
 #define HN_RAYS N_RAYS / 2
 #define MAX_DEPTH 20
@@ -34,7 +39,7 @@
 
 // rendering colours
 #define WALL_COL 0xEE1144FF
-#define BG_COL 0x220000FF
+#define BG_COL 0x222222FF
 
 // player movement parameters
 #define ACCELERATION 0.8
@@ -44,6 +49,10 @@
 
 // texture buffer
 Uint32 pixels[T_WIDTH * T_HEIGHT];
+
+// block textures array
+Uint32 textures[8][WT_WIDTH * WT_HEIGHT];
+
 
 // fps counters
 Uint64 fps_last = 0;
@@ -64,14 +73,14 @@ const int world[WORLD_SIZE*WORLD_SIZE] = {
     1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
     1, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 1,
     1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
-    1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1,
-    1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1,
+    1, 0, 0, 0, 2, 2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 1,
+    1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1,
     1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
     1, 0, 0, 0, 0, 0, 0, 3, 3, 0, 0, 0, 0, 0, 0, 1,
     1, 0, 0, 0, 0, 0, 0, 3, 3, 0, 0, 0, 0, 0, 0, 1,
     1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
-    1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1,
-    1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1,
+    1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1,
+    1, 0, 0, 0, 2, 2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 1,
     1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
     1, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 1,
     1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
@@ -126,6 +135,8 @@ void cast_ray(Vector3 lerp_pos, float lerp_yaw) {
 	float sin_a = SDL_sin(angle);
 	float cos_a = SDL_cos(angle);
 
+	Vector3 texture_hor, texture_vert = {0};
+
 	//horizontal
 
 	float y_hor, dy;
@@ -146,11 +157,9 @@ void cast_ray(Vector3 lerp_pos, float lerp_yaw) {
 	    int tile_x = SDL_floor(x_hor);
 	    int tile_y = SDL_floor(y_hor);
 	    int idx = tile_x + (tile_y*WORLD_SIZE);
-	    if (tile_x < 0 || tile_x >= WORLD_SIZE ||
-		tile_y < 0 || tile_y >= WORLD_SIZE) {
-		break;
-	    }
-	    if (world[idx] != 0) {
+	    if ((tile_x < 0 || tile_x >= WORLD_SIZE || tile_y < 0 || tile_y >= WORLD_SIZE) || (world[idx] != 0)) {
+		texture_hor.x = tile_x;
+		texture_hor.y = tile_y;
 		break;
 	    } else {
 		x_hor += dx;
@@ -179,11 +188,9 @@ void cast_ray(Vector3 lerp_pos, float lerp_yaw) {
 	    float tile_x = SDL_floor(x_vert);
 	    float tile_y = SDL_floor(y_vert);
 	    int idx = tile_x + (tile_y*WORLD_SIZE);
-	    if (tile_x < 0 || tile_x >= WORLD_SIZE ||
-		tile_y < 0 || tile_y >= WORLD_SIZE) {
-		break;
-	    }
-	    if (world[idx] != 0) {
+	    if ((tile_x < 0 || tile_x >= WORLD_SIZE || tile_y < 0 || tile_y >= WORLD_SIZE) || (world[idx] != 0)) {
+		texture_vert.x = tile_x;
+		texture_vert.y = tile_y;
 		break;
 	    } else {
 		x_vert += dx;
@@ -192,7 +199,24 @@ void cast_ray(Vector3 lerp_pos, float lerp_yaw) {
 	    }
 	}
 
-	float depth = min(depth_vert, depth_hor);
+	float depth, offset;
+	Vector3 tex;
+
+	if (depth_vert < depth_hor) {
+	    depth = depth_vert;
+	    tex = texture_vert;
+	    y_vert -= SDL_floor(y_vert);
+	    offset = cos_a > 0 ? y_vert : (1-y_vert);
+	} else {
+	    depth = depth_hor;
+	    tex = texture_hor;
+	    x_hor -= SDL_floor(x_hor);
+	    offset = sin_a > 0 ? (1-x_hor) : x_hor;
+	}
+
+	int texture_idx = world[(int)(tex.y + tex.x*WORLD_SIZE)];
+
+	int tex_x = min(max((int)(offset * WT_WIDTH), 0), WT_WIDTH-1);
 
 	// remove fishbowl 
 	depth *= SDL_cos(lerp_yaw - angle);
@@ -201,17 +225,30 @@ void cast_ray(Vector3 lerp_pos, float lerp_yaw) {
 
 
 
-	int top = HT_HEIGHT - proj_height / 2;
+	int top = HT_HEIGHT - (int)proj_height / 2;
 	int bottom = top + proj_height;
-	Uint32 wall_colour = shade_colour(WALL_COL, 0xFF / (1 + SDL_powf(depth, 5.0) * 0.0002));
+	int line_height = bottom - top;
+	float step = (float)WT_HEIGHT / line_height;
+	float tex_pos = (top < 0) ? -top * step : 0.0;
+
+
 
 	for (int p_y = 0; p_y < T_HEIGHT; p_y++) {
 	    int index = ray + (p_y * T_WIDTH);
-	    pixels[index] = (p_y >= top && p_y <= bottom) ? wall_colour : BG_COL;
+	    if (p_y >= top && p_y <= bottom) {
+		int tex_y = SDL_clamp((int)tex_pos, 0, WT_HEIGHT - 1);
+		tex_pos += step;
+		Uint32 colour = textures[texture_idx][tex_y * WT_WIDTH + tex_x];\
+		Uint32 wall_colour = shade_colour(colour, 0xFF / (1 + SDL_powf(depth, 5.0) * 0.0001));
+		pixels[index] = wall_colour;
+	    } else {
+		pixels[index] = BG_COL;
+	    }
+
 	}
 
 
-	printf("\n\nH: %f\nX:%f\nY:%f\nYAW:%f\n", proj_height, lerp_pos.x, lerp_pos.y, lerp_yaw);
+	//printf("\n\nH: %f\nX:%f\nY:%f\nYAW:%f\n", proj_height, lerp_pos.x, lerp_pos.y, lerp_yaw);
 
 
 	angle += DELTA_ANGLE;
@@ -275,6 +312,27 @@ void render_game() {
 }
 
 
+// taken from https://lodev.org/cgtutor/raycasting.html
+void generate_textures() {
+    for(int x = 0; x < WT_WIDTH; x++) {
+	for(int y = 0; y < WT_HEIGHT; y++) {
+	    int xorcolor = (x * 256 / WT_WIDTH) ^ (y * 256 / WT_HEIGHT);
+	    //int xcolor = x * 256 / WT_WIDTH;
+	    int ycolor = y * 256 / WT_HEIGHT;
+	    int xycolor = y * 128 / WT_HEIGHT + x * 128 / WT_WIDTH;
+	    textures[0][WT_WIDTH * y + x] = ((65536 * 254 * (x != y && x != WT_WIDTH - y)) << 8) | 0xFF; //flat red texture with black cross
+	    textures[1][WT_WIDTH * y + x] = ((xycolor + 256 * xycolor + 65536 * xycolor) << 8 ) | 0xFF; //sloped greyscale
+	    textures[2][WT_WIDTH * y + x] = ((256 * xycolor + 65536 * xycolor) << 8 ) | 0xFF; //sloped yellow gradient
+	    textures[3][WT_WIDTH * y + x] = ((xorcolor + 256 * xorcolor + 65536 * xorcolor) << 8) | 0xFF; //xor greyscale
+	    textures[4][WT_WIDTH * y + x] = ((256 * xorcolor) << 8) | 0xFF; //xor green
+	    textures[5][WT_WIDTH * y + x] = ((65536 * 192 * (x % 16 && y % 16)) << 8) | 0xFF; //red bricks
+	    textures[6][WT_WIDTH * y + x] = ((65536 * ycolor) << 8) | 0xFF; //red gradient
+	    textures[7][WT_WIDTH * y + x] = ((128 + 256 * 128 + 65536 * 128) << 8)  | 0xFF; //flat grey texture
+	}
+    }
+}
+
+
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     window = SDL_CreateWindow("Meow", S_WIDTH, S_HEIGHT, 0);
     renderer = SDL_CreateRenderer(window, NULL);
@@ -282,6 +340,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     fps_last = SDL_GetTicks();
     time_last = SDL_GetPerformanceCounter();
     keyboard = SDL_GetKeyboardState(NULL);
+    generate_textures();
 
 
     SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE);
