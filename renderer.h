@@ -17,4 +17,6 @@ void render_pixels(struct Vector3 pos);
 
 void render_ontick();
 
+void render_sky(float lerp_yaw);
+
 Uint32 shade_colour(Uint32 base, float intensity);

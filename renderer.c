@@ -1,13 +1,15 @@
-#include <SDL3/SDL_stdinc.h>
+#include <SDL3/SDL_render.h>
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <SDL3_image/SDL_image.h>
 #include <stdio.h>
 #include "renderer.h"
 
 // maths utility
 #define max(a, b) ({ __typeof__(a) _a = (a), _b = (b); _a > _b ? _a : _b; })
 #define min(a, b) ({ __typeof__(a) _a = (a), _b = (b); _a < _b ? _a : _b; })
+#define clamp(x, a, b) (((x) < (a)) ? (a) : (((x) > (b)) ? (b) : (x)))
 #define PI SDL_PI_F
 
 // texture size
@@ -30,7 +32,7 @@
 // raycasting parameters
 #define PLAYER_FOV PI / 3
 #define WORLD_SIZE 16
-#define SCREEN_DIST (T_WIDTH/2.5) / (SDL_tan(PLAYER_FOV / 2))
+#define SCREEN_DIST (T_WIDTH/2) / (SDL_tan(PLAYER_FOV / 2))
 #define N_RAYS T_WIDTH
 #define HN_RAYS N_RAYS / 2
 #define MAX_DEPTH 20
@@ -39,12 +41,12 @@
 
 // rendering colours
 #define WALL_COL 0xEE1144FF
-#define BG_COL 0x222222FF
+#define FLOOR_COL 0x000000FF
 
 // player movement parameters
 #define ACCELERATION 0.8
 #define VEL_MAX 10
-#define TURN_SPEED PI/3
+#define TURN_SPEED PI/4
 #define VELOCITY 2
 
 // texture buffer
@@ -53,6 +55,11 @@ Uint32 pixels[T_WIDTH * T_HEIGHT];
 // block textures array
 Uint32 textures[8][WT_WIDTH * WT_HEIGHT];
 
+// sky texture & size
+SDL_Texture *sky_tex = NULL;
+float SKY_WIDTH = 0;
+float SKY_HEIGHT = 0;
+float SKY_VIEW_WIDTH = 0;
 
 // fps counters
 Uint64 fps_last = 0;
@@ -236,13 +243,15 @@ void cast_ray(Vector3 lerp_pos, float lerp_yaw) {
 	for (int p_y = 0; p_y < T_HEIGHT; p_y++) {
 	    int index = ray + (p_y * T_WIDTH);
 	    if (p_y >= top && p_y <= bottom) {
-		int tex_y = SDL_clamp((int)tex_pos, 0, WT_HEIGHT - 1);
+		int tex_y = clamp((int)tex_pos, 0, WT_HEIGHT - 1);
 		tex_pos += step;
 		Uint32 colour = textures[texture_idx][tex_y * WT_WIDTH + tex_x];\
 		Uint32 wall_colour = shade_colour(colour, 0xFF / (1 + SDL_powf(depth, 5.0) * 0.0001));
 		pixels[index] = wall_colour;
+	    } else if (p_y >= top){
+		pixels[index] = FLOOR_COL;
 	    } else {
-		pixels[index] = BG_COL;
+		pixels[index] = 0x00000000;
 	    }
 
 	}
@@ -300,15 +309,70 @@ void update_game() {
 
 void render_game() {
     float alpha = (float)(time_elapsed / DT);
+    void *tex_pixels;
+    int pitch;
 
     Vector3 lerp_pos = {
 	.x = player.prev_pos.x + (player.pos.x - player.prev_pos.x) * alpha,
 	.y = player.prev_pos.y + (player.pos.y - player.prev_pos.y) * alpha,
     };
-    float lerp_yaw = player.camera.yaw + (player.camera.yaw - player.camera.prev_yaw) * alpha;
+    float lerp_yaw = player.camera.prev_yaw + (player.camera.yaw - player.camera.prev_yaw) * alpha;
 
+
+    render_sky(lerp_yaw);
     cast_ray(lerp_pos, lerp_yaw);
+    SDL_LockTexture(texture, NULL, &tex_pixels, &pitch);
+    for (int i=0, sp=0, dp=0; i < T_HEIGHT; i++, dp+=T_WIDTH, sp+=pitch) {
+    	SDL_memcpy(tex_pixels+sp, pixels +dp, T_WIDTH*sizeof(Uint32));
+    }
+    SDL_UnlockTexture(texture);
+    SDL_RenderTexture(renderer, texture, NULL, NULL);
+    SDL_RenderPresent(renderer);
+}
 
+void render_sky(float lerp_yaw) {
+    float yaw = SDL_fmod(lerp_yaw, 2.0f * PI);
+
+    if (yaw < 0)
+        yaw += 2.0f * PI;
+
+    float sky_offset = (yaw / (2.0f * PI)) * SKY_WIDTH;
+
+    SDL_FRect src = {
+        sky_offset,
+        0,
+        min(SKY_VIEW_WIDTH, SKY_WIDTH - sky_offset),
+        SKY_HEIGHT
+    };
+
+    SDL_FRect dst = {
+        0,
+        0,
+        (src.w / SKY_VIEW_WIDTH) * S_WIDTH,
+        S_HEIGHT / 2.0
+    };
+
+    SDL_RenderTexture(renderer, sky_tex, &src, &dst);
+
+    // warping protection so must render duplicate texture
+    if (src.w < SKY_VIEW_WIDTH) {
+
+        SDL_FRect src_d = {
+            0,
+            0,
+            SKY_VIEW_WIDTH - src.w,
+            SKY_HEIGHT
+        };
+
+        SDL_FRect dst_d = {
+            dst.w,
+            0,
+            S_WIDTH - dst.w,
+            S_HEIGHT / 2.0
+        };
+
+        SDL_RenderTexture(renderer, sky_tex, &src_d, &dst_d);
+    }
 }
 
 
@@ -341,9 +405,14 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     time_last = SDL_GetPerformanceCounter();
     keyboard = SDL_GetKeyboardState(NULL);
     generate_textures();
+    // sky image taken from https://mekworx.the-powerhouse.net/meks-box-o-skies/
+    sky_tex = IMG_LoadTexture(renderer, "resources/sky4.png");
+    SDL_GetTextureSize(sky_tex, &SKY_WIDTH, &SKY_HEIGHT);
+    // preserves aspect ratio of the skybox image
+    SKY_VIEW_WIDTH = SKY_HEIGHT * (S_WIDTH / (S_HEIGHT / 2.0));
 
 
-    SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE);
+    SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
     SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
     return SDL_APP_CONTINUE;
@@ -375,21 +444,13 @@ void calc_fps() {
 
 
 SDL_AppResult SDL_AppIterate(void *appstate) {
-    void *tex_pixels;
-    int pitch;
+    SDL_RenderClear(renderer);
 
     nframes++;
     calc_fps();
 
     do_ticks();
     render_game();
-    SDL_LockTexture(texture, NULL, &tex_pixels, &pitch);
-    for (int i=0, sp=0, dp=0; i < T_HEIGHT; i++, dp+=T_WIDTH, sp+=pitch) {
-    	SDL_memcpy(tex_pixels+sp, pixels +dp, T_WIDTH*sizeof(Uint32));
-    }
-    SDL_UnlockTexture(texture);
-    SDL_RenderTexture(renderer, texture, NULL, NULL);
-    SDL_RenderPresent(renderer);
     return SDL_APP_CONTINUE;
 }
 
