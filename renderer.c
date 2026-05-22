@@ -1,4 +1,3 @@
-#include <SDL3/SDL_render.h>
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -32,7 +31,7 @@
 // raycasting parameters
 #define PLAYER_FOV PI / 3
 #define WORLD_SIZE 16
-#define SCREEN_DIST (T_WIDTH/2) / (SDL_tan(PLAYER_FOV / 2))
+#define SCREEN_DIST (T_WIDTH/2.0) / (SDL_tan(PLAYER_FOV / 2.0))
 #define N_RAYS T_WIDTH
 #define HN_RAYS N_RAYS / 2
 #define MAX_DEPTH 20
@@ -41,7 +40,7 @@
 
 // rendering colours
 #define WALL_COL 0xEE1144FF
-#define FLOOR_COL 0x000000FF
+#define FLOOR_COL 0x222222FF
 
 // player movement parameters
 #define ACCELERATION 0.8
@@ -142,7 +141,7 @@ void cast_ray(Vector3 lerp_pos, float lerp_yaw) {
 	float sin_a = SDL_sin(angle);
 	float cos_a = SDL_cos(angle);
 
-	Vector3 texture_hor, texture_vert = {0};
+	Vector3 texture_hor = {0}, texture_vert = {0};
 
 	//horizontal
 
@@ -192,8 +191,8 @@ void cast_ray(Vector3 lerp_pos, float lerp_yaw) {
 	dy = delta_depth * sin_a;
 
 	for (int d=0; d < MAX_DEPTH; d++) {
-	    float tile_x = SDL_floor(x_vert);
-	    float tile_y = SDL_floor(y_vert);
+	    int tile_x = SDL_floor(x_vert);
+	    int tile_y = SDL_floor(y_vert);
 	    int idx = tile_x + (tile_y*WORLD_SIZE);
 	    if ((tile_x < 0 || tile_x >= WORLD_SIZE || tile_y < 0 || tile_y >= WORLD_SIZE) || (world[idx] != 0)) {
 		texture_vert.x = tile_x;
@@ -220,8 +219,9 @@ void cast_ray(Vector3 lerp_pos, float lerp_yaw) {
 	    x_hor -= SDL_floor(x_hor);
 	    offset = sin_a > 0 ? (1-x_hor) : x_hor;
 	}
-
-	int texture_idx = world[(int)(tex.y + tex.x*WORLD_SIZE)];
+	tex.y = clamp(tex.y, 0, WORLD_SIZE-1);
+	tex.x = clamp(tex.x, 0, WORLD_SIZE-1);
+	int texture_idx = world[(int)(tex.x + tex.y*WORLD_SIZE)];
 
 	int tex_x = min(max((int)(offset * WT_WIDTH), 0), WT_WIDTH-1);
 
@@ -396,6 +396,20 @@ void generate_textures() {
     }
 }
 
+void generate_sky() {
+    // load skybox image, taken from https://mekworx.the-powerhouse.net/meks-box-o-skies/
+    sky_tex = IMG_LoadTexture(renderer, "resources/sky.png");
+    if (sky_tex == NULL) { 
+	SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Skybox texture unable to load: %s", SDL_GetError());
+    } else {
+	if (SDL_GetTextureSize(sky_tex, &SKY_WIDTH, &SKY_HEIGHT) == false) {
+	    SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Unable to read size of skybox texture: %s", SDL_GetError());
+	}
+    }
+    // preserves aspect ratio of the skybox image
+    SKY_VIEW_WIDTH = SKY_HEIGHT * (S_WIDTH / (S_HEIGHT / 2.0));
+}
+
 
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     window = SDL_CreateWindow("Meow", S_WIDTH, S_HEIGHT, 0);
@@ -405,16 +419,12 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     time_last = SDL_GetPerformanceCounter();
     keyboard = SDL_GetKeyboardState(NULL);
     generate_textures();
-    // sky image taken from https://mekworx.the-powerhouse.net/meks-box-o-skies/
-    sky_tex = IMG_LoadTexture(renderer, "resources/sky4.png");
-    SDL_GetTextureSize(sky_tex, &SKY_WIDTH, &SKY_HEIGHT);
-    // preserves aspect ratio of the skybox image
-    SKY_VIEW_WIDTH = SKY_HEIGHT * (S_WIDTH / (S_HEIGHT / 2.0));
+    generate_sky();
 
 
-    SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+    // keep pixel-perfect art so it doesnt appear blurry;
     SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureScaleMode(sky_tex, SDL_SCALEMODE_NEAREST);
     return SDL_APP_CONTINUE;
 
 }

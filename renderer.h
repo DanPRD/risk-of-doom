@@ -20,3 +20,11 @@ void render_ontick();
 void render_sky(float lerp_yaw);
 
 Uint32 shade_colour(Uint32 base, float intensity);
+
+void generate_textures();
+
+void generate_sky();
+
+void render_sky(float lerp_yaw);
+
+void cast_ray(struct Vector3 lerp_pos, float lerp_yaw);
