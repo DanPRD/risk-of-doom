@@ -13,8 +13,7 @@
 
 // texture size
 #define T_WIDTH 1280
-#define T_HEIGHT 720
-#define HT_HEIGHT T_HEIGHT/2
+#define T_HEIGHT 960
 
 // screen size
 #define S_WIDTH 1920
@@ -24,16 +23,17 @@
 #define TICK_RATE 64.0
 #define DT 1.0 / TICK_RATE // delta time
 
-
 // rendering colours
 #define WALL_COL 0xEE1144FF
 #define FLOOR_COL 0x222222FF
 
-
-
 // texture buffer
 Uint32 pixels[T_WIDTH * T_HEIGHT];
 
+
+// player constants
+#define HFOV 1.57f
+#define VFOV 0.5f
 
 // sky texture & size
 SDL_Texture *sky_tex = NULL;
@@ -59,9 +59,13 @@ typedef struct Vec3 {
     float x, y, z;
 } Vec3;
 
+typedef struct Vec2 {
+    float x,y;
+} Vec2;
+
 // pitch = up/down, yaw=left/right
 typedef struct Camera {
-    float yaw, prev_yaw, pitch;
+    float yaw, prev_yaw, pitch, prev_pitch, yawsin, yawcos;
     float fov;
 
 } Camera;
@@ -72,7 +76,7 @@ typedef struct Player {
 } Player;
 
 
-Player player = {.pos = {.x = 5.0, .y = 2.0}, .vel = {.x = 0.0, .y= 0.0}, .camera = {.fov = PI/4, .yaw=0.0}};
+Player player = {.pos = {.x = 0.0, .y = 0, .z=0.0}, .camera = {.fov = PI/4, .yaw=0.0, .pitch=0.0}};
 const bool * keyboard = NULL;
 
 
@@ -99,9 +103,88 @@ Uint32 shade_colour(Uint32 base, float intensity) {
     return (r << 24) | (g << 16) | (b << 8) | 0xFF;
 }
 
+
+void move_player(float dx, float dy) {
+    player.pos.x += dx;
+    player.pos.y += dy;
+}
+
 void update_game() {
 
+    float dx = player.camera.yawcos*0.2f;
+    float dy = player.camera.yawsin*0.2f;
+    //player.pos.z = max(player.pos.z -= 0.05f, 0);
+
+    // move player
+    if (keyboard[SDL_SCANCODE_W]) {
+	move_player(dx, dy);
+    }
+
+    if (keyboard[SDL_SCANCODE_S]) {
+	move_player(-dx, -dy);
+    }
+
+    if (keyboard[SDL_SCANCODE_A]) {
+	move_player(dy, -dx);
+    }
+
+    if (keyboard[SDL_SCANCODE_D]) {
+	move_player(-dy, dx);
+    }
+
+    if (keyboard[SDL_SCANCODE_LEFT]) {
+	player.camera.yaw -= PI/180.0f;
+    }
+
+
+    if (keyboard[SDL_SCANCODE_RIGHT]) {
+	player.camera.yaw += PI/180.0f;
+    }
+
+    if (keyboard[SDL_SCANCODE_SPACE]) {
+	player.pos.z += 1.0f;
+    }
+
+    player.camera.yawcos = SDL_cosf(player.camera.yaw);
+    player.camera.yawsin = SDL_sinf(player.camera.yaw);
+
 }
+
+
+void vline(int x, int y_ceil, int y_floor, int colour) {
+    for ( int y=y_ceil; y < y_floor; y++) {
+	pixels[x + y*T_WIDTH] = colour;
+    }
+}
+
+
+static inline int yaw_to_x(float angle)
+{
+    float plane = (T_WIDTH* 0.5f) / SDL_tanf(HFOV * 0.5f);
+
+    float x = SDL_tanf(angle) * plane;
+
+    return (int)(T_WIDTH* 0.5f + x);
+}
+
+
+
+// offset points by player position and move around player origin
+Vec3 world_to_camera(Vec3 v) {
+    Vec3 u = {v.x - player.pos.x, v.y - player.pos.y, v.z};
+
+    return (Vec3){
+	u.x * player.camera.yawsin - u.y * player.camera.yawcos,
+	u.x * player.camera.yawcos + u.y * player.camera.yawsin,
+	u.z
+    };
+}
+
+
+void render_sectors() {
+
+}
+
 
 
 void render_game() {
@@ -117,6 +200,7 @@ void render_game() {
 
 
     render_sky(lerp_yaw);
+    render_sectors();
     SDL_LockTexture(texture, NULL, &tex_pixels, &pitch);
     for (int i=0, sp=0, dp=0; i < T_HEIGHT; i++, dp+=T_WIDTH, sp+=pitch) {
     	SDL_memcpy(tex_pixels+sp, pixels +dp, T_WIDTH*sizeof(Uint32));
