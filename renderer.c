@@ -1,3 +1,7 @@
+#include <SDL3/SDL_log.h>
+#include <errno.h>
+#include <stddef.h>
+#include <stdlib.h>
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -12,8 +16,8 @@
 #define PI SDL_PI_F
 
 // texture size
-#define T_WIDTH 1280
-#define T_HEIGHT 960
+#define T_WIDTH 640
+#define T_HEIGHT 360
 
 // screen size
 #define S_WIDTH 1920
@@ -66,8 +70,6 @@ typedef struct Vec2 {
 // pitch = up/down, yaw=left/right
 typedef struct Camera {
     float yaw, prev_yaw, pitch, prev_pitch, yawsin, yawcos;
-    float fov;
-
 } Camera;
 
 typedef struct Player {
@@ -75,8 +77,23 @@ typedef struct Player {
    Camera camera;
 } Player;
 
+typedef struct Wall {
+    Vec2 v1;
+    Vec2 v2;
+    int portal;
+} Wall;
 
-Player player = {.pos = {.x = 0.0, .y = 0, .z=0.0}, .camera = {.fov = PI/4, .yaw=0.0, .pitch=0.0}};
+typedef struct Sector {
+    size_t idx, num_walls;
+    float floor, ceil;
+    Wall *walls;
+} Sector;
+
+
+
+Player player;
+Sector *sectors = NULL;
+size_t total_sectors;
 const bool * keyboard = NULL;
 
 
@@ -141,6 +158,15 @@ void update_game() {
 	player.camera.yaw += PI/180.0f;
     }
 
+    if (keyboard[SDL_SCANCODE_UP]) {
+	player.camera.pitch += PI/10.0f;
+    }
+
+
+    if (keyboard[SDL_SCANCODE_DOWN]) {
+	player.camera.pitch -= PI/10.0f;
+    }
+
     if (keyboard[SDL_SCANCODE_SPACE]) {
 	player.pos.z += 1.0f;
     }
@@ -182,7 +208,98 @@ Vec3 world_to_camera(Vec3 v) {
 
 
 void render_sectors() {
+    for (int i = 0; i < T_WIDTH * T_HEIGHT; i++) {
+        pixels[i] = 0x00000000;
+    }
 
+    
+
+}
+
+
+void load_map(char *file_path) {
+    errno = 0;
+    FILE *fp = fopen(file_path, "r");
+    if (!fp) {
+	SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Failed to open %s: %s", file_path, strerror(errno));
+	exit(1);
+    }
+
+    char line_buf[256], type[4], *cursor;
+    size_t num_sectors = 0;
+    while (fgets(line_buf, sizeof(line_buf), fp) != NULL) {
+	cursor = line_buf;
+	sscanf(line_buf, "%1s", type);
+	if (line_buf[0] == '\n') {
+	    continue;
+	}
+	switch (type[0]) {
+
+	    // init header for number of sectors and more data in the future
+	    case 'I': {
+		char num_sectors[128], *end;
+		sscanf(line_buf + 1, "%s", num_sectors);
+		size_t n = (size_t)strtol(num_sectors, &end, 10);
+		if (errno != 0) {
+		    SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s init header: %s",file_path, strerror(errno));
+		}
+		sectors = malloc(sizeof(Sector)*n);
+		total_sectors = n;
+		break;
+	    }
+	    
+	    // sector
+	    case 'S': {
+		if (sectors == NULL) {
+		    SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Initialiser header not present", file_path);
+		    exit(1);
+		}
+		Sector *sec = &sectors[num_sectors];
+		printf("scanning sector: %s", line_buf+1);
+		if (sscanf(line_buf + 1, "%lu%lu%f%f", &sec->idx, &sec->num_walls, &sec->floor, &sec->ceil) != 4) {
+		    SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Incorrect sector layout", file_path);
+		    exit(1);
+		}
+		printf("sector walls: %lu\n", sec->num_walls);
+
+		sec->walls = malloc(sec->num_walls*sizeof(Wall));
+		size_t cur_wall = 0;
+
+		// loop through all the sector's walls
+		while (fgets(line_buf, sizeof(line_buf), fp)) {
+		    if (line_buf[0] == '\n') {
+			break;
+		    }
+		    Wall *wall = &sec->walls[cur_wall];
+		    if (sscanf(line_buf, "%f%f%f%f%i", &wall->v1.x, &wall->v1.y, &wall->v2.x, &wall->v2.y, &wall->portal)  != 5) {
+			SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Incorrect wall layout", file_path);
+			exit(1);
+		    }
+		}
+		num_sectors += 1;
+		break;
+	    }
+	    
+	    case 'P': {
+		if (sscanf(line_buf + 1, "%f%f%f%f%f", &player.pos.x, &player.pos.y, &player.pos.z, &player.camera.pitch, &player.camera.yaw) != 5) {
+		    SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Incorrect player layout", file_path);
+		    exit(1);
+		}
+	    }
+	
+	}
+    }
+    fclose(fp);
+}
+
+void unload_map() {
+    for(int s=0;s < total_sectors; s++) {
+	free(sectors[s].walls);
+    }
+
+    free(sectors);
+    sectors = NULL;
+    total_sectors = 0;
 }
 
 
@@ -270,6 +387,7 @@ void generate_sky() {
 }
 
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
+    load_map("MAP.txt");
     window = SDL_CreateWindow("Meow", S_WIDTH, S_HEIGHT, 0);
     renderer = SDL_CreateRenderer(window, NULL);
     texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING, T_WIDTH, T_HEIGHT);
