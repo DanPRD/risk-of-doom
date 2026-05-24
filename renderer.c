@@ -1,4 +1,5 @@
 #include <SDL3/SDL_log.h>
+#include <SDL3/SDL_scancode.h>
 #include <SDL3/SDL_timer.h>
 #include <errno.h>
 #include <stddef.h>
@@ -10,10 +11,14 @@
 #include <stdio.h>
 #include "renderer.h"
 
+#define VERBOSE_LOGS 0
+
 // maths utility
 #define max(a, b) ({ __typeof__(a) _a = (a), _b = (b); _a > _b ? _a : _b; })
 #define min(a, b) ({ __typeof__(a) _a = (a), _b = (b); _a < _b ? _a : _b; })
 #define clamp(x, a, b) (((x) < (a)) ? (a) : (((x) > (b)) ? (b) : (x)))
+#define vxs(x0,y0, x1,y1) ((x0)*(y1) - (x1)*(y0))
+#define PointSide(px,py, x0,y0, x1,y1) vxs((x1)-(x0), (y1)-(y0), (px)-(x0), (py)-(y0))
 #define PI SDL_PI_F
 
 // texture size
@@ -25,7 +30,7 @@
 #define S_HEIGHT 1080
 
 // fixed timestep for physics/world objects
-#define TICK_RATE 64.0
+#define TICK_RATE 128.0
 #define DT 1.0 / TICK_RATE // delta time
 
 // rendering colours
@@ -35,14 +40,13 @@
 // texture buffer
 Uint32 pixels[T_WIDTH * T_HEIGHT];
 
-
 // player constants
 #define HFOV 1.57f
 #define VFOV 0.5f
-#define EYE_HEIGHT (1.65f*4.0f)
 
 // rendering constants
 #define SECT_MAX_QUEUE 32
+#define MAP_SCALE 5.0f
 
 // sky texture & size
 SDL_Texture *sky_tex = NULL;
@@ -135,14 +139,92 @@ Uint32 shade_colour(Uint32 base, float intensity) {
     return (r << 24) | (g << 16) | (b << 8) | 0xFF;
 }
 
+/* bool intersect(float x1, float y1, float x2, float y2, float x3, float y3, float x4, float y4) {
+     float t = (
+	((x1-x3)*(y3-y4) - (y1-y3)*(x3-x4)) /
+	((x1-x2)*(y3-y4) - (y1-y2)*(x3-x4))
+    );
+
+    float u = (
+	((x1-x2)*(y1-y3) - (y1-y2)*(x1-x3)) /
+	((x1-x2)*(y3-y4) - (y1-y2)*(x3-x4))
+    );
+
+    return ( u >= 0 && u <= 1 && t >= 0 && t <= 1);
+
+}  */
 
 void move_player(float dx, float dy) {
+    float x = player.pos.x, y = player.pos.y;
+    Sector * sect = &sectors[player.current_sector];
+    // i tried line segment intersecting to see if the player crossed a portal from the dx,dy line vector movement but this produced frames where the portal is culled, whilst the sector behind it is also culled :(
+/*      for (int idx = 0; idx < sect->num_walls; idx++) {
+	Wall *wall = &sect->walls[idx];
+	if (wall->portal >= 0) {
+	    if (intersect(wall->v1.x, wall->v1.y, wall->v2.x, wall->v2.y, x, y, x+dx, y+dy)) {
+		player.current_sector = wall->portal;
+	    }
+	}
+    }  */
+
+    //using this method instead from  https://bisqwit.iki.fi/jutut/kuvat/programming_examples/portalrendering/prender.c instead (thanks bisqwit)
+   for (int idx = 0; idx < sect->num_walls; idx++) {
+	Wall *wall = &sect->walls[idx];
+	if (wall->portal >= 0 && PointSide(x+dx, y+dy, wall->v1.x, wall->v1.y, wall->v2.x, wall->v2.y) < 0) {
+	    player.current_sector = wall->portal;
+	    break;
+	}
+    }
+
+
     player.pos.x += dx;
     player.pos.y += dy;
+
 }
 
-void update_game() {
 
+// BFS method - can use if current one fails in random edge case i havent seen yet
+/* void update_sector() {
+    // check if still in current sector
+    Sector *sect = &sectors[player.current_sector];
+    bool inside = true;
+    for (int i = 0; i < sect->num_walls; i++) {
+        Wall *w = &sect->walls[i];
+        float side = ((player.pos.x - w->v1.x) * (w->v2.y - w->v1.y))
+                   - ((player.pos.y - w->v1.y) * (w->v2.x - w->v1.x));
+        if (side > 0) { inside = false; break; }
+    }
+    if (inside) return;
+    int checked_sectors[total_sectors];
+
+    // BFS through portals to find correct sector
+    int queue[32] = { (int)player.current_sector };
+    int head = 0, tail = 1;
+    while (head != tail) {
+        int id = queue[head++ % 32];
+	printf("checking %d", id);
+
+	if (checked_sectors[id] == 1) {
+	    continue;
+	}
+	checked_sectors[id] = 1;
+        Sector *s = &sectors[id];
+        bool in = true;
+        for (int i = 0; i < s->num_walls; i++) {
+            Wall *w = &s->walls[i];
+            float side = ((player.pos.x - w->v1.x) * (w->v2.y - w->v1.y))
+                       - ((player.pos.y - w->v1.y) * (w->v2.x - w->v1.x));
+            if (side > 0) { in = false; break; }
+        }
+        if (in) { player.current_sector = id; return; }
+        for (int i = 0; i < s->num_walls; i++) {
+            if (s->walls[i].portal >= 0)
+                queue[tail++ % 32] = s->walls[i].portal;
+        }
+    }
+} */
+
+void update_game() {
     float dx = player.camera.yawcos*0.2f;
     float dy = player.camera.yawsin*0.2f;
     //player.pos.z = max(player.pos.z -= 0.05f, 0);
@@ -183,7 +265,11 @@ void update_game() {
     }
 
     if (keyboard[SDL_SCANCODE_SPACE]) {
-	player.pos.z += 1.0f;
+	player.pos.z += 0.1f;
+    }
+
+    if (keyboard[SDL_SCANCODE_LSHIFT]) {
+    	player.pos.z -= 0.1f;
     }
 
     player.camera.yawcos = SDL_cosf(player.camera.yaw);
@@ -222,7 +308,7 @@ Vec2 world_to_camera(Vec2 v) {
 
 void render_sectors() {
     for (int i = 0; i < T_WIDTH * T_HEIGHT; i++) {
-        pixels[i] = 0x00000000;
+        pixels[i] = 0x00ddddff;
     }
 
     SectorStack stack = {
@@ -249,30 +335,32 @@ void render_sectors() {
     int ytop[T_WIDTH], ybottom[T_WIDTH];
     for (int i = 0; i < T_WIDTH; i++) {
         ytop[i]    = 0;
-        ybottom[i] = T_HEIGHT - 1;
+        ybottom[i] = T_HEIGHT;
     }
+    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "\n\n----------------------------\nCurrent Sector: %lu\n", player.current_sector);
 
     while (stack.top >= 0) {
 	SectorStackItem item = stack.items[stack.top];
 	Sector *sect = &sectors[item.sector_idx];
 	stack.top--;
 	if (rendered_sectors[sect->idx] == 1) {
-	    printf("\n\n\nskipped sector %lu\n", sect->idx);
+	    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "\n\n\nskipped sector %lu\n", sect->idx);
 	    continue;
 	}
 
-	printf("\n\n\nRendering Sector %lu\n", sect->idx);
+	SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "\nRendering Sector %lu\n", sect->idx);
 	rendered_sectors[sect->idx] = 1;
 
-
 	for (int wall = 0; wall < sect->num_walls; wall++) {
+	    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "\nWALL %d\n", wall);
 	    Vec2 w1 = world_to_camera(sect->walls[wall].v1);
 	    Vec2 w2 = world_to_camera(sect->walls[wall].v2);
-	    //printf("w1: %f %f  w2: %f %f\n", w1.x, w1.y, w2.x, w2.y);
+	    int portal_sector = sect->walls[wall].portal;
+	    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "w1: %f %f  w2: %f %f\n", w1.x, w1.y, w2.x, w2.y);
 
 	    // walls are behind camera
 	    if (w1.y < 0 && w2.y < 0) {
-		printf("wall %d culled: behind camera\n", wall);
+		SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "wall %d culled: behind camera", wall);
 		continue;
 	    }
 
@@ -290,37 +378,37 @@ void render_sectors() {
 	    float xscale1 = (int)(T_WIDTH / 2.0f - (w1.x / w1.y) * plane);
 	    float xscale2 = (int)(T_WIDTH / 2.0f - (w2.x / w2.y) * plane);
 
-	    if ((xscale1 >= xscale2) || (xscale2 < 0 || xscale1 >= T_WIDTH)) {
-		printf("wall %d culled: xscale1=%.0f xscale2=%.0f\n", wall, xscale1, xscale2);
-		continue;
-	    }
-
 	    int x_start = (int)max(xscale1, item.startx);
 	    int x_end = (int)min(xscale2, item.endx);
 
-	    if (x_start > x_end) {
-		printf("wall %d culled: x_start=%d x_end=%d\n", wall, x_start, x_end);
+	    if ((xscale1 >= xscale2) || (xscale2 < 0 || xscale1 >= T_WIDTH)) {
+		SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "wall %d culled: xscale1=%.0f xscale2=%.0f\n", wall, xscale1, xscale2);
 		continue;
 	    }
 
-	    printf("wall %d: xscale1=%.0f xscale2=%.0f item.startx=%.0f item.endx=%.0f x_start=%d x_end=%d\n", wall, xscale1, xscale2, item.startx, item.endx, x_start, x_end);
+	    if (x_start > x_end) {
+		SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "wall %d culled: x_start=%d x_end=%d\n", wall, x_start, x_end);
+		continue;
+	    }
+
+	   SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "wall %d: xscale1=%.0f xscale2=%.0f item.startx=%.0f item.endx=%.0f x_start=%d x_end=%d\n", wall, xscale1, xscale2, item.startx, item.endx, x_start, x_end);
 
 	    float z_w1 = 1.0f / w1.y;
 	    float z_w2 = 1.0f / w2.y;
-	    int portal_sector = sect->walls[wall].portal;
+
 
 	    for (int x = x_start; x <= x_end; x++) {
 		float t = (xscale1 == xscale2 ? 0.5f : (float)(x - xscale1) / (xscale2 - xscale1));
 		float depth = 1.0f / (z_w1 + t * (z_w2 - z_w1));
 		float yscale = plane / depth;
 
-		int y_ceil = (int)(T_HEIGHT / 2.0f - (sect->ceil - EYE_HEIGHT) * yscale + player.camera.pitch);
-		int y_floor = (int)(T_HEIGHT / 2.0f - (sect->floor - EYE_HEIGHT) * yscale + player.camera.pitch);
+		int y_ceil = (int)(T_HEIGHT / 2.0f - (sect->ceil - player.pos.z) * yscale + player.camera.pitch);
+		int y_floor = (int)(T_HEIGHT / 2.0f - (sect->floor - player.pos.z) * yscale + player.camera.pitch);
 		
 		y_ceil = clamp(y_ceil, ytop[x], ybottom[x]);
 		y_floor = clamp(y_floor, ytop[x], ybottom[x]);
 
-		float shade = clamp(200.0f - depth * 15.0f, 30.0f, 230.0f);
+		float shade = clamp(200.0f - depth * 4.0f, 30.0f, 230.0f);
 
 		// ceiling
 		vline(x, ytop[x], y_ceil, shade_colour(0x000440ff, shade));
@@ -329,12 +417,32 @@ void render_sectors() {
 		vline(x, y_floor, ybottom[x], FLOOR_COL);
 
 		// wall
-		vline(x, y_ceil, y_floor, shade_colour(WALL_COL, shade));
+
+		if (portal_sector >= 0) {
+		    // check for differented between floor and ceiling
+		    int pceil = (int)(T_HEIGHT / 2.0f - (sectors[portal_sector].ceil - player.pos.z) * yscale + player.camera.pitch);
+		    int pfloor = (int)(T_HEIGHT / 2.0f - (sectors[portal_sector].floor - player.pos.z) * yscale + player.camera.pitch);
+		    int portal_ceil = clamp(pceil, ytop[x], ybottom[x]);
+		    int portal_floor = clamp(pfloor, ytop[x], ybottom[x]);
+
+		    if (x == T_WIDTH/2) {
+		    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "y_ceil=%d y_floor=%d ny_ceil=%d ny_floor=%d cny_ceil=%d cny_floor=%d\n", y_ceil, y_floor, pceil, pfloor, portal_ceil, portal_floor);
+		    }
+
+		    vline(x, y_ceil, portal_ceil, shade_colour(0x006600ff, shade));
+		    vline(x, portal_floor, y_floor, shade_colour(0x990000ff, shade));
+
+		    ytop[x] = clamp(max(y_ceil, portal_ceil), ytop[x], T_HEIGHT-1);
+		    ybottom[x] = clamp(min(y_floor, portal_floor), 0, ybottom[x]);
+
+		} else {
+		    vline(x, y_ceil, y_floor, shade_colour(WALL_COL, shade));
+		}
 		
 	    }
 	
 	    if (portal_sector >= 0 && stack.top < (SECT_MAX_QUEUE-1) && rendered_sectors[portal_sector] == 0) {
-		printf("added sector: %d\n, startx:%d, endx:%d", sect->walls[wall].portal, x_start, x_end);
+		SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "added sector: %d\n, startx:%d, endx:%d", sect->walls[wall].portal, x_start, x_end);
 		    stack.items[++stack.top] = (SectorStackItem){
 		    .sector_idx = sect->walls[wall].portal,
 		    .startx = x_start,
@@ -392,8 +500,8 @@ void load_map(char *file_path) {
 		    SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Incorrect sector layout", file_path);
 		    exit(1);
 		}
-		sec->ceil *= 4;
-		sec->floor *= 4;
+		sec->ceil *= MAP_SCALE / 2.0f;
+		sec->floor *= MAP_SCALE / 2.0f;
 		sec->walls = malloc(sec->num_walls*sizeof(Wall));
 		size_t cur_wall = 0;
 
@@ -411,10 +519,10 @@ void load_map(char *file_path) {
 			SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Incorrect wall layout", file_path);
 			exit(1);
 		    }
-		    wall->v1.x *= 4;
-		    wall->v1.y *= 4;
-		    wall->v2.x *= 4;
-		    wall->v2.y *= 4;
+		    wall->v1.x *= MAP_SCALE;
+		    wall->v1.y *= MAP_SCALE;
+		    wall->v2.x *= MAP_SCALE;
+		    wall->v2.y *= MAP_SCALE;
 		    cur_wall += 1;
 		}
 		num_sectors += 1;
@@ -426,6 +534,9 @@ void load_map(char *file_path) {
 		    SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Incorrect player layout", file_path);
 		    exit(1);
 		}
+		player.pos.x *= MAP_SCALE;
+		player.pos.y *= MAP_SCALE;
+		player.pos.z *= MAP_SCALE / 2.0f;
 	    }
 	
 	}
@@ -549,6 +660,10 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     keyboard = SDL_GetKeyboardState(NULL);
     generate_sky();
 
+    if (VERBOSE_LOGS == 1) {
+	SDL_SetLogPriorities(SDL_LOG_PRIORITY_DEBUG);
+    }
+
 
 
     // keep pixel-perfect art so it doesnt appear blurry;
@@ -584,7 +699,6 @@ void calc_fps() {
 
 SDL_AppResult SDL_AppIterate(void *appstate) {
     SDL_RenderClear(renderer);
-    printf("---------------");
 
     nframes++;
     calc_fps();

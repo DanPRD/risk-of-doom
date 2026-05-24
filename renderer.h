@@ -7,6 +7,8 @@ struct Player;
 
 void update_game();
 
+void update_sector();
+
 void render_game();
 
 void calc_fps();
