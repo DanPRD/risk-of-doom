@@ -1,4 +1,5 @@
 #include <SDL3/SDL_log.h>
+#include <SDL3/SDL_timer.h>
 #include <errno.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -38,6 +39,10 @@ Uint32 pixels[T_WIDTH * T_HEIGHT];
 // player constants
 #define HFOV 1.57f
 #define VFOV 0.5f
+#define EYE_HEIGHT (1.65f*4.0f)
+
+// rendering constants
+#define SECT_MAX_QUEUE 32
 
 // sky texture & size
 SDL_Texture *sky_tex = NULL;
@@ -75,6 +80,7 @@ typedef struct Camera {
 typedef struct Player {
    Vec3 pos, vel, prev_pos;
    Camera camera;
+   size_t current_sector;
 } Player;
 
 typedef struct Wall {
@@ -89,6 +95,15 @@ typedef struct Sector {
     Wall *walls;
 } Sector;
 
+typedef struct SectorStackItem {
+    size_t sector_idx;
+    float startx, endx;
+} SectorStackItem;
+
+typedef struct SectorStack {
+    SectorStackItem items[SECT_MAX_QUEUE];
+    int top;
+} SectorStack;
 
 
 Player player;
@@ -150,21 +165,21 @@ void update_game() {
     }
 
     if (keyboard[SDL_SCANCODE_LEFT]) {
-	player.camera.yaw -= PI/180.0f;
+	player.camera.yaw -= PI/90.0f;
     }
 
 
     if (keyboard[SDL_SCANCODE_RIGHT]) {
-	player.camera.yaw += PI/180.0f;
+	player.camera.yaw += PI/90.0f;
     }
 
     if (keyboard[SDL_SCANCODE_UP]) {
-	player.camera.pitch += PI/10.0f;
+	player.camera.pitch += PI/1.0f;
     }
 
 
     if (keyboard[SDL_SCANCODE_DOWN]) {
-	player.camera.pitch -= PI/10.0f;
+	player.camera.pitch -= PI/1.0f;
     }
 
     if (keyboard[SDL_SCANCODE_SPACE]) {
@@ -196,13 +211,11 @@ static inline int yaw_to_x(float angle)
 
 
 // offset points by player position and move around player origin
-Vec3 world_to_camera(Vec3 v) {
-    Vec3 u = {v.x - player.pos.x, v.y - player.pos.y, v.z};
-
-    return (Vec3){
+Vec2 world_to_camera(Vec2 v) {
+    Vec3 u = {v.x - player.pos.x, v.y - player.pos.y};
+    return (Vec2){
 	u.x * player.camera.yawsin - u.y * player.camera.yawcos,
 	u.x * player.camera.yawcos + u.y * player.camera.yawsin,
-	u.z
     };
 }
 
@@ -212,7 +225,127 @@ void render_sectors() {
         pixels[i] = 0x00000000;
     }
 
+    SectorStack stack = {
+	.items = {},
+	.top = 0
+    };
     
+    int rendered_sectors[total_sectors] = {};
+
+    stack.items[0] = (SectorStackItem){
+	    .sector_idx = player.current_sector,
+	    .startx = 0,
+	    .endx = T_WIDTH-1
+    };
+
+
+    float plane = (T_WIDTH * 0.5f) / SDL_tanf(HFOV * 0.5f); // focal length
+    float near_y = 0.0001f;
+    float player_z = 0.0f;
+    float ceil_h = 1.0f;
+    float floor_h = -1.0f;
+
+
+    int ytop[T_WIDTH], ybottom[T_WIDTH];
+    for (int i = 0; i < T_WIDTH; i++) {
+        ytop[i]    = 0;
+        ybottom[i] = T_HEIGHT - 1;
+    }
+
+    while (stack.top >= 0) {
+	SectorStackItem item = stack.items[stack.top];
+	Sector *sect = &sectors[item.sector_idx];
+	stack.top--;
+	if (rendered_sectors[sect->idx] == 1) {
+	    printf("\n\n\nskipped sector %lu\n", sect->idx);
+	    continue;
+	}
+
+	printf("\n\n\nRendering Sector %lu\n", sect->idx);
+	rendered_sectors[sect->idx] = 1;
+
+
+	for (int wall = 0; wall < sect->num_walls; wall++) {
+	    Vec2 w1 = world_to_camera(sect->walls[wall].v1);
+	    Vec2 w2 = world_to_camera(sect->walls[wall].v2);
+	    //printf("w1: %f %f  w2: %f %f\n", w1.x, w1.y, w2.x, w2.y);
+
+	    // walls are behind camera
+	    if (w1.y < 0 && w2.y < 0) {
+		printf("wall %d culled: behind camera\n", wall);
+		continue;
+	    }
+
+	    if (w1.y <= 0 || w2.y <= 0) {
+		// approximate point where the wall meets the screen edge
+		float cam_isec = (near_y - w1.y) / (w2.y - w1.y);
+		if (w1.y <= near_y) {
+		    w1 = (Vec2) {w1.x + cam_isec * (w2.x - w1.x), near_y};
+		} else {
+		    w2 = (Vec2) {w1.x + cam_isec * (w2.x - w1.x), near_y};
+		}
+	    }
+
+	    // perspective transformation
+	    float xscale1 = (int)(T_WIDTH / 2.0f - (w1.x / w1.y) * plane);
+	    float xscale2 = (int)(T_WIDTH / 2.0f - (w2.x / w2.y) * plane);
+
+	    if ((xscale1 >= xscale2) || (xscale2 < 0 || xscale1 >= T_WIDTH)) {
+		printf("wall %d culled: xscale1=%.0f xscale2=%.0f\n", wall, xscale1, xscale2);
+		continue;
+	    }
+
+	    int x_start = (int)max(xscale1, item.startx);
+	    int x_end = (int)min(xscale2, item.endx);
+
+	    if (x_start > x_end) {
+		printf("wall %d culled: x_start=%d x_end=%d\n", wall, x_start, x_end);
+		continue;
+	    }
+
+	    printf("wall %d: xscale1=%.0f xscale2=%.0f item.startx=%.0f item.endx=%.0f x_start=%d x_end=%d\n", wall, xscale1, xscale2, item.startx, item.endx, x_start, x_end);
+
+	    float z_w1 = 1.0f / w1.y;
+	    float z_w2 = 1.0f / w2.y;
+	    int portal_sector = sect->walls[wall].portal;
+
+	    for (int x = x_start; x <= x_end; x++) {
+		float t = (xscale1 == xscale2 ? 0.5f : (float)(x - xscale1) / (xscale2 - xscale1));
+		float depth = 1.0f / (z_w1 + t * (z_w2 - z_w1));
+		float yscale = plane / depth;
+
+		int y_ceil = (int)(T_HEIGHT / 2.0f - (sect->ceil - EYE_HEIGHT) * yscale + player.camera.pitch);
+		int y_floor = (int)(T_HEIGHT / 2.0f - (sect->floor - EYE_HEIGHT) * yscale + player.camera.pitch);
+		
+		y_ceil = clamp(y_ceil, ytop[x], ybottom[x]);
+		y_floor = clamp(y_floor, ytop[x], ybottom[x]);
+
+		float shade = clamp(200.0f - depth * 15.0f, 30.0f, 230.0f);
+
+		// ceiling
+		vline(x, ytop[x], y_ceil, shade_colour(0x000440ff, shade));
+
+		// floor
+		vline(x, y_floor, ybottom[x], FLOOR_COL);
+
+		// wall
+		vline(x, y_ceil, y_floor, shade_colour(WALL_COL, shade));
+		
+	    }
+	
+	    if (portal_sector >= 0 && stack.top < (SECT_MAX_QUEUE-1) && rendered_sectors[portal_sector] == 0) {
+		printf("added sector: %d\n, startx:%d, endx:%d", sect->walls[wall].portal, x_start, x_end);
+		    stack.items[++stack.top] = (SectorStackItem){
+		    .sector_idx = sect->walls[wall].portal,
+		    .startx = x_start,
+		    .endx = x_end
+		};
+	    }
+
+	}	
+
+
+    }
 
 }
 
@@ -255,13 +388,12 @@ void load_map(char *file_path) {
 		    exit(1);
 		}
 		Sector *sec = &sectors[num_sectors];
-		printf("scanning sector: %s", line_buf+1);
 		if (sscanf(line_buf + 1, "%lu%lu%f%f", &sec->idx, &sec->num_walls, &sec->floor, &sec->ceil) != 4) {
 		    SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Incorrect sector layout", file_path);
 		    exit(1);
 		}
-		printf("sector walls: %lu\n", sec->num_walls);
-
+		sec->ceil *= 4;
+		sec->floor *= 4;
 		sec->walls = malloc(sec->num_walls*sizeof(Wall));
 		size_t cur_wall = 0;
 
@@ -271,17 +403,26 @@ void load_map(char *file_path) {
 			break;
 		    }
 		    Wall *wall = &sec->walls[cur_wall];
-		    if (sscanf(line_buf, "%f%f%f%f%i", &wall->v1.x, &wall->v1.y, &wall->v2.x, &wall->v2.y, &wall->portal)  != 5) {
+		    if (sscanf(line_buf, "%f%f%f%f%d", 
+			&wall->v2.x, &wall->v2.y,   // swapped
+			&wall->v1.x, &wall->v1.y,   // swapped
+			&wall->portal)  
+		    != 5) {
 			SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Incorrect wall layout", file_path);
 			exit(1);
 		    }
+		    wall->v1.x *= 4;
+		    wall->v1.y *= 4;
+		    wall->v2.x *= 4;
+		    wall->v2.y *= 4;
+		    cur_wall += 1;
 		}
 		num_sectors += 1;
 		break;
 	    }
 	    
 	    case 'P': {
-		if (sscanf(line_buf + 1, "%f%f%f%f%f", &player.pos.x, &player.pos.y, &player.pos.z, &player.camera.pitch, &player.camera.yaw) != 5) {
+		if (sscanf(line_buf + 1, "%f%f%f%f%f%lu", &player.pos.x, &player.pos.y, &player.pos.z, &player.camera.pitch, &player.camera.yaw, &player.current_sector) != 6) {
 		    SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Incorrect player layout", file_path);
 		    exit(1);
 		}
@@ -290,6 +431,18 @@ void load_map(char *file_path) {
 	}
     }
     fclose(fp);
+
+
+    printf("MAP LOADED\n");
+    for (int sect = 0; sect < total_sectors; sect++) {
+	printf("\n\nSector %d: %lu walls, floor=%f, ceil=%f\n", sect, sectors[sect].num_walls, sectors[sect].floor, sectors[sect].ceil);
+
+	for (int wall = 0; wall < sectors[sect].num_walls; wall++) {
+	    Wall *walls = &sectors[sect].walls[wall];
+	    printf("    wall: %f %f %f %f\n", walls->v1.x, walls->v1.y, walls->v2.x, walls->v2.y);
+	}
+    }
+
 }
 
 void unload_map() {
@@ -397,6 +550,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     generate_sky();
 
 
+
     // keep pixel-perfect art so it doesnt appear blurry;
     SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
     SDL_SetTextureScaleMode(sky_tex, SDL_SCALEMODE_NEAREST);
@@ -430,6 +584,7 @@ void calc_fps() {
 
 SDL_AppResult SDL_AppIterate(void *appstate) {
     SDL_RenderClear(renderer);
+    printf("---------------");
 
     nframes++;
     calc_fps();
