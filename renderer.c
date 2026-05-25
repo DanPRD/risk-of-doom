@@ -43,6 +43,9 @@ Uint32 pixels[T_WIDTH * T_HEIGHT];
 // player constants
 #define HFOV 1.57f
 #define VFOV 0.5f
+#define MOVE_SPEED 10.0f
+#define HLOOK_SPEED (PI/2.0f)
+#define VLOOK_SPEED (180.0f*HLOOK_SPEED)
 
 // rendering constants
 #define SECT_MAX_QUEUE 32
@@ -78,11 +81,11 @@ typedef struct Vec2 {
 
 // pitch = up/down, yaw=left/right
 typedef struct Camera {
-    float yaw, prev_yaw, pitch, prev_pitch, yawsin, yawcos;
+    float yaw, prev_yaw, pitch, prev_pitch, yawsin, yawcos, prev_yawsin, prev_yawcos;
 } Camera;
 
 typedef struct Player {
-   Vec3 pos, vel, prev_pos;
+   Vec3 pos, prev_pos;
    Camera camera;
    size_t current_sector;
 } Player;
@@ -111,9 +114,42 @@ typedef struct SectorStack {
 
 
 Player player;
+Player lerp_player; // used for rendering independant of tick rate
 Sector *sectors = NULL;
 size_t total_sectors;
 const bool * keyboard = NULL;
+
+
+void debug_print_player(const Player *p) {
+    printf(
+        "\n"
+        "Player {\n"
+        "  pos         = { x: %.3f, y: %.3f, z: %.3f }\n"
+        "  prev_pos    = { x: %.3f, y: %.3f, z: %.3f }\n"
+        "  sector      = %zu\n"
+        "\n"
+        "  camera {\n"
+        "    yaw        = %f\n"
+        "    pitch      = %f\n"
+        "    yawsin     = %f\n"
+        "    yawcos     = %f\n"
+        "    prev_yaw   = %f\n"
+        "    prev_pitch = %f\n"
+        "  }\n"
+        "}\n",
+
+        p->pos.x, p->pos.y, p->pos.z,
+        p->prev_pos.x, p->prev_pos.y, p->prev_pos.z,
+        p->current_sector,
+
+        p->camera.yaw,
+        p->camera.pitch,
+        p->camera.yawsin,
+        p->camera.yawcos,
+        p->camera.prev_yaw,
+        p->camera.prev_pitch
+    );
+}
 
 
 void do_ticks() {
@@ -175,8 +211,8 @@ void move_player(float dx, float dy) {
 	    break;
 	}
     }
-
-
+    player.prev_pos.x = x;
+    player.prev_pos.y = y;
     player.pos.x += dx;
     player.pos.y += dy;
 
@@ -225,9 +261,12 @@ void move_player(float dx, float dy) {
 } */
 
 void update_game() {
-    float dx = player.camera.yawcos*0.2f;
-    float dy = player.camera.yawsin*0.2f;
+    float dx = player.camera.yawcos * MOVE_SPEED * DT;
+    float dy = player.camera.yawsin * MOVE_SPEED * DT;
     //player.pos.z = max(player.pos.z -= 0.05f, 0);
+    player.camera.prev_yaw = player.camera.yaw;
+    player.camera.prev_pitch = player.camera.pitch;
+    player.prev_pos = player.pos;
 
     // move player
     if (keyboard[SDL_SCANCODE_W]) {
@@ -247,31 +286,32 @@ void update_game() {
     }
 
     if (keyboard[SDL_SCANCODE_LEFT]) {
-	player.camera.yaw -= PI/90.0f;
+	player.camera.yaw -= HLOOK_SPEED * DT;
     }
 
 
     if (keyboard[SDL_SCANCODE_RIGHT]) {
-	player.camera.yaw += PI/90.0f;
+	player.camera.yaw += HLOOK_SPEED * DT;
     }
 
     if (keyboard[SDL_SCANCODE_UP]) {
-	player.camera.pitch += PI/1.0f;
+	player.camera.pitch += VLOOK_SPEED * DT;
     }
 
 
     if (keyboard[SDL_SCANCODE_DOWN]) {
-	player.camera.pitch -= PI/1.0f;
+	player.camera.pitch -= VLOOK_SPEED * DT;
     }
 
     if (keyboard[SDL_SCANCODE_SPACE]) {
-	player.pos.z += 0.1f;
+	player.pos.z += 0.1f * DT;
     }
 
     if (keyboard[SDL_SCANCODE_LSHIFT]) {
-    	player.pos.z -= 0.1f;
+    	player.pos.z -= 0.1f * DT;
     }
-
+    player.camera.prev_yawsin = player.camera.yawsin;
+    player.camera.prev_yawcos = player.camera.yawcos;
     player.camera.yawcos = SDL_cosf(player.camera.yaw);
     player.camera.yawsin = SDL_sinf(player.camera.yaw);
 
@@ -298,10 +338,10 @@ static inline int yaw_to_x(float angle)
 
 // offset points by player position and move around player origin
 Vec2 world_to_camera(Vec2 v) {
-    Vec3 u = {v.x - player.pos.x, v.y - player.pos.y};
+    Vec3 u = {v.x - lerp_player.pos.x, v.y - lerp_player.pos.y};
     return (Vec2){
-	u.x * player.camera.yawsin - u.y * player.camera.yawcos,
-	u.x * player.camera.yawcos + u.y * player.camera.yawsin,
+	u.x * lerp_player.camera.yawsin - u.y * lerp_player.camera.yawcos,
+	u.x * lerp_player.camera.yawcos + u.y * lerp_player.camera.yawsin,
     };
 }
 
@@ -311,6 +351,9 @@ void render_sectors() {
         pixels[i] = 0x00ddddff;
     }
 
+    debug_print_player(&player);
+    debug_print_player(&lerp_player);
+
     SectorStack stack = {
 	.items = {},
 	.top = 0
@@ -319,7 +362,7 @@ void render_sectors() {
     int rendered_sectors[total_sectors] = {};
 
     stack.items[0] = (SectorStackItem){
-	    .sector_idx = player.current_sector,
+	    .sector_idx = lerp_player.current_sector,
 	    .startx = 0,
 	    .endx = T_WIDTH-1
     };
@@ -327,9 +370,6 @@ void render_sectors() {
 
     float plane = (T_WIDTH * 0.5f) / SDL_tanf(HFOV * 0.5f); // focal length
     float near_y = 0.0001f;
-    float player_z = 0.0f;
-    float ceil_h = 1.0f;
-    float floor_h = -1.0f;
 
 
     int ytop[T_WIDTH], ybottom[T_WIDTH];
@@ -337,7 +377,7 @@ void render_sectors() {
         ytop[i]    = 0;
         ybottom[i] = T_HEIGHT;
     }
-    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "\n\n----------------------------\nCurrent Sector: %lu\n", player.current_sector);
+    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "\n\n----------------------------\nCurrent Sector: %lu \nlerp  sector: %lu", player.current_sector, lerp_player.current_sector);
 
     while (stack.top >= 0) {
 	SectorStackItem item = stack.items[stack.top];
@@ -360,7 +400,7 @@ void render_sectors() {
 
 	    // walls are behind camera
 	    if (w1.y < 0 && w2.y < 0) {
-		SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "wall %d culled: behind camera", wall);
+		SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "wall %d culled: behind camera\n", wall);
 		continue;
 	    }
 
@@ -402,8 +442,8 @@ void render_sectors() {
 		float depth = 1.0f / (z_w1 + t * (z_w2 - z_w1));
 		float yscale = plane / depth;
 
-		int y_ceil = (int)(T_HEIGHT / 2.0f - (sect->ceil - player.pos.z) * yscale + player.camera.pitch);
-		int y_floor = (int)(T_HEIGHT / 2.0f - (sect->floor - player.pos.z) * yscale + player.camera.pitch);
+		int y_ceil = (int)(T_HEIGHT / 2.0f - (sect->ceil - lerp_player.pos.z) * yscale + lerp_player.camera.pitch);
+		int y_floor = (int)(T_HEIGHT / 2.0f - (sect->floor - lerp_player.pos.z) * yscale + lerp_player.camera.pitch);
 		
 		y_ceil = clamp(y_ceil, ytop[x], ybottom[x]);
 		y_floor = clamp(y_floor, ytop[x], ybottom[x]);
@@ -420,8 +460,8 @@ void render_sectors() {
 
 		if (portal_sector >= 0) {
 		    // check for differented between floor and ceiling
-		    int pceil = (int)(T_HEIGHT / 2.0f - (sectors[portal_sector].ceil - player.pos.z) * yscale + player.camera.pitch);
-		    int pfloor = (int)(T_HEIGHT / 2.0f - (sectors[portal_sector].floor - player.pos.z) * yscale + player.camera.pitch);
+		    int pceil = (int)(T_HEIGHT / 2.0f - (sectors[portal_sector].ceil - lerp_player.pos.z) * yscale + lerp_player.camera.pitch);
+		    int pfloor = (int)(T_HEIGHT / 2.0f - (sectors[portal_sector].floor - lerp_player.pos.z) * yscale + lerp_player.camera.pitch);
 		    int portal_ceil = clamp(pceil, ytop[x], ybottom[x]);
 		    int portal_floor = clamp(pfloor, ytop[x], ybottom[x]);
 
@@ -537,6 +577,9 @@ void load_map(char *file_path) {
 		player.pos.x *= MAP_SCALE;
 		player.pos.y *= MAP_SCALE;
 		player.pos.z *= MAP_SCALE / 2.0f;
+		lerp_player.pos = player.pos;
+		player.prev_pos = player.pos;
+		lerp_player.camera = player.camera;
 	    }
 	
 	}
@@ -576,11 +619,33 @@ void render_game() {
     Vec3 lerp_pos = {
 	.x = player.prev_pos.x + (player.pos.x - player.prev_pos.x) * alpha,
 	.y = player.prev_pos.y + (player.pos.y - player.prev_pos.y) * alpha,
+	.z = player.prev_pos.z + (player.pos.z - player.prev_pos.z) * alpha,
     };
-    float lerp_yaw = player.camera.prev_yaw + (player.camera.yaw - player.camera.prev_yaw) * alpha;
+    Camera lerp_cam = {
+	.yaw = player.camera.prev_yaw + (player.camera.yaw - player.camera.prev_yaw) * alpha,
+    	.pitch = player.camera.prev_pitch + (player.camera.pitch - player.camera.prev_pitch) * alpha,
+	.yawsin = SDL_sinf(lerp_player.camera.yaw),
+	.yawcos = SDL_cosf(lerp_player.camera.yaw),
+    };
 
 
-    render_sky(lerp_yaw);
+    float x = player.prev_pos.x, y = player.prev_pos.y;
+    float dx = (player.pos.x - player.prev_pos.x) * alpha;
+    float dy = (player.pos.y - player.prev_pos.y) * alpha;
+    Sector * sect = &sectors[lerp_player.current_sector];
+    for (int idx = 0; idx < sect->num_walls; idx++) {
+	Wall *wall = &sect->walls[idx];
+	if (wall->portal >= 0 && PointSide(x+dx, y+dy, wall->v1.x, wall->v1.y, wall->v2.x, wall->v2.y) < 0) {
+	    lerp_player.current_sector = wall->portal;
+	    break;
+	}
+    }
+
+
+    lerp_player.pos = lerp_pos;
+    lerp_player.camera = lerp_cam;
+
+    render_sky();
     render_sectors();
     SDL_LockTexture(texture, NULL, &tex_pixels, &pitch);
     for (int i=0, sp=0, dp=0; i < T_HEIGHT; i++, dp+=T_WIDTH, sp+=pitch) {
@@ -591,8 +656,8 @@ void render_game() {
     SDL_RenderPresent(renderer);
 }
 
-void render_sky(float lerp_yaw) {
-    float yaw = SDL_fmod(lerp_yaw, 2.0f * PI);
+void render_sky() {
+    float yaw = SDL_fmod(lerp_player.camera.yaw, 2.0f * PI);
 
     if (yaw < 0)
         yaw += 2.0f * PI;

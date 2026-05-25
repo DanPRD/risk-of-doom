@@ -15,7 +15,7 @@ void calc_fps();
 
 void do_ticks();
 
-void render_sky(float lerp_yaw);
+void render_sky();
 
 Uint32 shade_colour(Uint32 base, float intensity);
 
