@@ -1,8 +1,4 @@
-#include <SDL3/SDL_log.h>
-#include <SDL3/SDL_scancode.h>
-#include <SDL3/SDL_timer.h>
 #include <errno.h>
-#include <stddef.h>
 #include <stdlib.h>
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL.h>
@@ -44,8 +40,9 @@ Uint32 pixels[T_WIDTH * T_HEIGHT];
 #define HFOV 1.57f
 #define VFOV 0.5f
 #define MOVE_SPEED 10.0f
-#define HLOOK_SPEED (PI/2.0f)
-#define VLOOK_SPEED (180.0f*HLOOK_SPEED)
+#define HLOOK_SPEED (4.0f)
+#define VLOOK_SPEED (200.0f*HLOOK_SPEED*(1.0f/360.0f)*T_HEIGHT)
+#define PITCH_MAX (1.1f*T_HEIGHT)
 
 // rendering constants
 #define SECT_MAX_QUEUE 32
@@ -203,12 +200,20 @@ void move_player(float dx, float dy) {
 	}
     }  */
 
-    //using this method instead from  https://bisqwit.iki.fi/jutut/kuvat/programming_examples/portalrendering/prender.c instead (thanks bisqwit)
+    //using this method instead from  https://bisqwit.iki.fi/jutut/kuvat/programming_examples/portalrendering/prender.c instead (thanks bisqwit), and built upon
    for (int idx = 0; idx < sect->num_walls; idx++) {
 	Wall *wall = &sect->walls[idx];
-	if (wall->portal >= 0 && PointSide(x+dx, y+dy, wall->v1.x, wall->v1.y, wall->v2.x, wall->v2.y) < 0) {
-	    player.current_sector = wall->portal;
-	    break;
+	if (PointSide(x+dx, y+dy, wall->v1.x, wall->v1.y, wall->v2.x, wall->v2.y) < 0) {
+	    if (wall->portal >= 0) {
+		player.current_sector = wall->portal;
+	    } else {
+	    	// vector projection (sliding along wall)
+	    	float wdx = wall->v2.x - wall->v1.x, wdy = wall->v2.y - wall->v1.y;
+	    	float dp = dx*wdx + dy*wdy;
+	    	float sq = wdx*wdx + wdy*wdy;
+	    	dx = wdx * dp / sq;
+	    	dy = wdy * dp / sq;
+	    }
 	}
     }
     player.prev_pos.x = x;
@@ -268,6 +273,13 @@ void update_game() {
     player.camera.prev_pitch = player.camera.pitch;
     player.prev_pos = player.pos;
 
+    float mousedx, mousedy;
+    SDL_GetRelativeMouseState(&mousedx, &mousedy);
+    player.camera.yaw += mousedx/30.0f * HLOOK_SPEED * DT;
+    player.camera.pitch -= mousedy/30.0f * VLOOK_SPEED * DT;
+
+    player.camera.pitch = clamp(player.camera.pitch, -PITCH_MAX, PITCH_MAX);
+
     // move player
     if (keyboard[SDL_SCANCODE_W]) {
 	move_player(dx, dy);
@@ -285,24 +297,6 @@ void update_game() {
 	move_player(-dy, dx);
     }
 
-    if (keyboard[SDL_SCANCODE_LEFT]) {
-	player.camera.yaw -= HLOOK_SPEED * DT;
-    }
-
-
-    if (keyboard[SDL_SCANCODE_RIGHT]) {
-	player.camera.yaw += HLOOK_SPEED * DT;
-    }
-
-    if (keyboard[SDL_SCANCODE_UP]) {
-	player.camera.pitch += VLOOK_SPEED * DT;
-    }
-
-
-    if (keyboard[SDL_SCANCODE_DOWN]) {
-	player.camera.pitch -= VLOOK_SPEED * DT;
-    }
-
     if (keyboard[SDL_SCANCODE_SPACE]) {
 	player.pos.z += 0.1f * DT;
     }
@@ -310,6 +304,7 @@ void update_game() {
     if (keyboard[SDL_SCANCODE_LSHIFT]) {
     	player.pos.z -= 0.1f * DT;
     }
+
     player.camera.prev_yawsin = player.camera.yawsin;
     player.camera.prev_yawcos = player.camera.yawcos;
     player.camera.yawcos = SDL_cosf(player.camera.yaw);
@@ -723,6 +718,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     fps_last = SDL_GetTicks();
     time_last = SDL_GetPerformanceCounter();
     keyboard = SDL_GetKeyboardState(NULL);
+    SDL_SetWindowRelativeMouseMode(window, true);
     generate_sky();
 
     if (VERBOSE_LOGS == 1) {
