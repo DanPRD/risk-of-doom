@@ -126,10 +126,19 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
 
     if (event->type == SDL_EVENT_MOUSE_WHEEL) {
     	float dy = event->wheel.y;
+    	float mx, my;
     	if (event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ) {
     	    dy *= -1;
     	}
+	SDL_GetMouseState(&mx, &my);
+
+	float worldx = (mx - screen_anchor.x) / zoom_scale;
+	float worldy = (my - screen_anchor.y) / zoom_scale;
+
     	zoom_scale = max(zoom_scale + (dy/5.0f), 0.1);
+
+    	screen_anchor.x = mx - worldx * zoom_scale;
+    	screen_anchor.y = my - worldy * zoom_scale;
     }
 
     if (event->type == SDL_EVENT_MOUSE_MOTION && move_key_down) {
