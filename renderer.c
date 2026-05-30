@@ -6,16 +6,10 @@
 #include <SDL3_image/SDL_image.h>
 #include <stdio.h>
 #include "renderer.h"
+#include "entities.h"
+#include "maths.h"
 
 #define VERBOSE_LOGS 0
-
-// maths utility
-#define max(a, b) ({ __typeof__(a) _a = (a), _b = (b); _a > _b ? _a : _b; })
-#define min(a, b) ({ __typeof__(a) _a = (a), _b = (b); _a < _b ? _a : _b; })
-#define clamp(x, a, b) (((x) < (a)) ? (a) : (((x) > (b)) ? (b) : (x)))
-#define vxs(x0,y0, x1,y1) ((x0)*(y1) - (x1)*(y0))
-#define PointSide(px,py, x0,y0, x1,y1) vxs((x1)-(x0), (y1)-(y0), (px)-(x0), (py)-(y0))
-#define PI SDL_PI_F
 
 // texture size
 #define T_WIDTH 640
@@ -45,7 +39,6 @@ Uint32 pixels[T_WIDTH * T_HEIGHT];
 #define PITCH_MAX (1.1f*T_HEIGHT)
 
 // rendering constants
-#define SECT_MAX_QUEUE 32
 #define MAP_SCALE 5.0f
 
 // sky texture & size
@@ -66,49 +59,6 @@ double time_elapsed = 0.0;
 SDL_Window *window = NULL;
 SDL_Renderer *renderer = NULL;
 SDL_Texture *texture = NULL;
-
-
-typedef struct Vec3 {
-    float x, y, z;
-} Vec3;
-
-typedef struct Vec2 {
-    float x,y;
-} Vec2;
-
-// pitch = up/down, yaw=left/right
-typedef struct Camera {
-    float yaw, prev_yaw, pitch, prev_pitch, yawsin, yawcos, prev_yawsin, prev_yawcos;
-} Camera;
-
-typedef struct Player {
-   Vec3 pos, prev_pos;
-   Camera camera;
-   size_t current_sector;
-} Player;
-
-typedef struct Wall {
-    Vec2 v1;
-    Vec2 v2;
-    int portal;
-} Wall;
-
-typedef struct Sector {
-    size_t idx, num_walls;
-    float floor, ceil;
-    Wall *walls;
-} Sector;
-
-typedef struct SectorStackItem {
-    size_t sector_idx;
-    float startx, endx;
-} SectorStackItem;
-
-typedef struct SectorStack {
-    SectorStackItem items[SECT_MAX_QUEUE];
-    int top;
-} SectorStack;
-
 
 Player player;
 Player lerp_player; // used for rendering independant of tick rate
@@ -146,7 +96,7 @@ void debug_print_player(const Player *p) {
         p->camera.prev_yaw,
         p->camera.prev_pitch
     );
-}
+} 
 
 
 void do_ticks() {
@@ -467,7 +417,7 @@ void render_sectors() {
 		    vline(x, y_ceil, portal_ceil, shade_colour(0x006600ff, shade));
 		    vline(x, portal_floor, y_floor, shade_colour(0x990000ff, shade));
 
-		    ytop[x] = clamp(max(y_ceil, portal_ceil), ytop[x], T_HEIGHT-1);
+		    ytop[x] = clamp(max(y_ceil, portal_ceil), ytop[x], T_HEIGHT);
 		    ybottom[x] = clamp(min(y_floor, portal_floor), 0, ybottom[x]);
 
 		} else {
