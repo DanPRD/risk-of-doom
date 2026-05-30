@@ -10,6 +10,7 @@
 #include <SDL3/SDL_main.h>
 #include "cimgui.h"
 #include "cimgui_impl.h"
+#include "editor.h"
 #include "entities.h"
 #include "maths.h"
 
@@ -18,51 +19,57 @@
 #define HEIGHT 720
 
 
+// keybinds
+#define BIND_ADD_NEW_POINT SDL_SCANCODE_E
+#define BIND_SNAP_TO_GRID SDL_SCANCODE_LSHIFT
+
+// SDL variables
 SDL_Window *window = NULL;
 SDL_Renderer *renderer = NULL;
 SDL_Texture *texture = NULL;
+const bool *keyboard = NULL;
 
 // fps counters
 Uint64 fps_last = 0;
 Uint32 nframes = 0;
 
-
+// level storage
 size_t num_sectors;
+size_t num_points;
 Sector sectors[128];
+Vec2 points[512];
 Player player;
 
 typedef struct Colour {
     Uint8 r, g, b;
 } Colour;
 
-
+// editor variables
 Vec2 screen_anchor = {0, 0};
-
 Colour bg_col = {10, 10, 10};
 Colour grid_col = {25, 25, 25};
-
 float grid_square_size = 50;
 float zoom_scale = 1.0;
+float point_radius = 15;
+float snap_range = 5;
 
+// user activity variables
 bool move_key_down = false;
+bool adding_new_point = false;
+bool snapping_enabled = false;
 
-const bool *keyboard = NULL;
 
-void DrawFilledCircle(int32_t cx, int32_t cy, int32_t radius) {
-    radius *= (zoom_scale /2);
+
+
+void draw_circle(float cx, float cy) {
+    float radius = point_radius * (zoom_scale /2);
     cx = screen_anchor.x + cx * zoom_scale;
     cy = screen_anchor.y + cy * zoom_scale;
     for (int32_t y = -radius; y <= radius; y++) {
-        int32_t dx = (int32_t)SDL_sqrtf((float)((radius-1) * (radius-1) - y * y) + 0.5f);
-        if (dx ==0) {
-	    continue; 
-        }
-        //printf("cx: %d dx: %d cy: %d y:%d \n", cx, dx, cy, y);
-
-        if (y == 0) {
-            dx -= 1;
-        }
-
+        float inner = (radius - 1) * (radius - 1) - (float)(y * y);
+        if (inner < 0) continue; // causes rendering errors on the top and bottom sides
+        int32_t dx = (int32_t)SDL_sqrtf(inner + 0.5f);
+        //printf("cx: %f dx: %d cy: %f y:%d \n", cx, dx, cy, y);
         SDL_RenderLine(renderer, cx - dx, cy + y, cx + dx, cy + y);
     }
     printf("\n\n\n\n");
@@ -100,19 +107,51 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 }
 
 SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
- 
-
     ImGui_ImplSDL3_ProcessEvent(event);
-    if ((event->type == SDL_EVENT_KEY_DOWN && event->key.scancode == SDL_SCANCODE_ESCAPE) ||
-        event->type == SDL_EVENT_QUIT) {
+    float mx,my;
+    SDL_GetMouseState(&mx, &my);
+
+    if (event->type == SDL_EVENT_QUIT) {
         return SDL_APP_SUCCESS;
     }
 
+    if (event->type == SDL_EVENT_KEY_DOWN) {
+    	switch(event->key.scancode) {
+    	    case SDL_SCANCODE_ESCAPE: {
+		return SDL_APP_SUCCESS;
+    	    }
+
+    	    case BIND_ADD_NEW_POINT: {
+		adding_new_point = !adding_new_point;
+		break;
+    	    }
+
+    	    case BIND_SNAP_TO_GRID: {
+		snapping_enabled = true;
+		break;
+    	    }
+    	}
+    }
+
+    if (event->type == SDL_EVENT_KEY_UP) {
+    	switch(event->key.scancode) {
+    	    case BIND_SNAP_TO_GRID: {
+    	    	snapping_enabled = false;
+    	    	break;
+    	    }
+    	}
+    }
+
+
     if (event->type == SDL_EVENT_MOUSE_BUTTON_UP) {
     	switch(event->button.button) {
+
     	    case SDL_BUTTON_RIGHT: {
-		    move_key_down = false;
-    	    	}
+		move_key_down = false;
+		break;
+    	    }
+
+
     	}
     }
 
@@ -121,16 +160,20 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
     	    case SDL_BUTTON_RIGHT: {
     	       move_key_down = true;
     	   }
+    	    case SDL_BUTTON_LEFT: {
+		if (adding_new_point) {
+		    add_point_to_world(mx, my);
+		    adding_new_point = false;
+		}
+    	    }
     	}
     }
 
     if (event->type == SDL_EVENT_MOUSE_WHEEL) {
     	float dy = event->wheel.y;
-    	float mx, my;
     	if (event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ) {
     	    dy *= -1;
     	}
-	SDL_GetMouseState(&mx, &my);
 
 	float worldx = (mx - screen_anchor.x) / zoom_scale;
 	float worldy = (my - screen_anchor.y) / zoom_scale;
@@ -150,13 +193,11 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
         }
     }
 
-
-
-
     return SDL_APP_CONTINUE;
 }
 
 bool open = true;
+
 
 
 void calc_fps() {
@@ -173,10 +214,22 @@ void calc_fps() {
     }
 }
 
+void mouse_to_world(float *mx, float *my) {
+    *mx = (*mx - screen_anchor.x) / zoom_scale;
+    *my = (*my - screen_anchor.y) / zoom_scale;
+}
+
+void add_point_to_world(float mx, float my) {
+    mouse_to_world(&mx, &my);
+    points[num_points] = (Vec2){mx, my};
+    num_points++;
+}
+
+
 SDL_AppResult SDL_AppIterate(void *appstate) {
     nframes++;
     calc_fps();
-    printf("zs: %f, sa: (%f, %f) REAL_sa (%f, %f)", zoom_scale, screen_anchor.x, screen_anchor.y, screen_anchor.x/zoom_scale, screen_anchor.y/zoom_scale);
+    //printf("zs: %f, sa: (%f, %f) REAL_sa (%f, %f)", zoom_scale, screen_anchor.x, screen_anchor.y, screen_anchor.x/zoom_scale, screen_anchor.y/zoom_scale);
 
 
     SDL_SetRenderDrawColor(renderer, bg_col.r, bg_col.g, bg_col.b, 255);
@@ -185,8 +238,35 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
 
 
     draw_grid();
-    DrawFilledCircle(200, 200, 15);
-    DrawFilledCircle(250, 300, 10);
+
+    for (int idx = 0; idx < num_points; idx++) {
+    	printf("drawing %d, %f, %f\n", idx, points[idx].x, points[idx].y);
+	draw_circle(points[idx].x, points[idx].y);
+    }
+
+    float mx,my;
+    SDL_GetMouseState(&mx, &my);
+    mouse_to_world(&mx, &my);
+    if (adding_new_point) {
+    	if (snapping_enabled) {
+	   float dx = SDL_fmodf(mx, grid_square_size);
+	   float dy = SDL_fmodf(my, grid_square_size);
+	   if (dx < snap_range) {
+	       mx -= dx;
+	   }
+	   if ((grid_square_size - dx) < snap_range) {
+	       mx += (grid_square_size - dx);
+	   }
+	   if (dy < snap_range) {
+	       my -= dy;
+	   }
+
+	   if ((grid_square_size - dy) < snap_range) {
+	       my += (grid_square_size - dy);
+	   }
+    	}
+    	draw_circle(mx, my);
+    }
 
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
