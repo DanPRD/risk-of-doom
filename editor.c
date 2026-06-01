@@ -1,3 +1,4 @@
+#include <SDL3/SDL_render.h>
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <assert.h>
 #include <stdint.h>
@@ -20,6 +21,8 @@
 // keybinds
 #define BIND_ADD_NEW_POINT SDL_SCANCODE_E
 #define BIND_SNAP_TO_GRID SDL_SCANCODE_LSHIFT
+#define BIND_EXIT_ACTION SDL_SCANCODE_ESCAPE
+#define BIND_QUIT SDL_SCANCODE_Q
 
 // SDL variables
 SDL_Window *window = NULL;
@@ -34,35 +37,39 @@ Uint32 nframes = 0;
 // level storage
 size_t num_sectors;
 size_t num_points;
+size_t num_walls;
 Sector sectors[128];
-Vec2 points[512];
+Vec2 points[1024];
+Wall walls[1024];
 Player player;
-
-typedef struct Colour {
-    Uint8 r, g, b;
-} Colour;
 
 // editor variables
 Vec2 screen_anchor = {0, 0};
-Colour bg_col = {10, 10, 10};
-Colour grid_col = {25, 25, 25};
+Colour bg_col = {0x1b, 0x1b, 0x1b};
+Colour grid_col = {0x10, 0x10, 0x10};
+Colour point_col = {0, 255, 255};
+Colour wall_col = {255, 255, 255};
+Colour hover_col = {0x5f, 0xff, 0xd7};
 float grid_square_size = 50;
-float zoom_scale = 1.0;
-float point_radius = 15;
+float zoom_scale = 0.85;
+float point_radius = 3;
 float snap_range = 15;
 
 // user activity variables
 bool move_key_down = false;
 bool adding_new_point = false;
 bool snapping_enabled = false;
+bool adding_new_wall = false;
+Vec2 new_wall_start = {0};
 
 
 
-
-void draw_circle(float cx, float cy) {
-    float radius = point_radius * (zoom_scale /2);
+// take in world positions
+void draw_circle(float cx, float cy, Colour col) {
+    float radius = point_radius * (zoom_scale);
     cx = screen_anchor.x + cx * zoom_scale;
     cy = screen_anchor.y + cy * zoom_scale;
+    SDL_SetRenderDrawColor(renderer, col.r, col.g, col.b, 255);
     for (int32_t y = -radius; y <= radius; y++) {
         float inner = (radius - 1) * (radius - 1) - (float)(y * y);
         if (inner < 0) continue; // causes rendering errors on the top and bottom sides
@@ -70,7 +77,15 @@ void draw_circle(float cx, float cy) {
         //printf("cx: %f dx: %d cy: %f y:%d \n", cx, dx, cy, y);
         SDL_RenderLine(renderer, cx - dx, cy + y, cx + dx, cy + y);
     }
-    printf("\n\n\n\n");
+}
+
+
+// take in world positions
+void draw_line(Vec2 w0, Vec2 w1) {
+    SDL_SetRenderDrawColor(renderer, wall_col.r, wall_col.g, wall_col.b, 255);
+    vec2_to_screen(&w0);
+    vec2_to_screen(&w1);
+    SDL_RenderLine(renderer, w0.x, w0.y, w1.x, w1.y);
 }
 
 
@@ -115,7 +130,7 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
 
     if (event->type == SDL_EVENT_KEY_DOWN) {
     	switch(event->key.scancode) {
-    	    case SDL_SCANCODE_ESCAPE: {
+    	    case BIND_QUIT: {
 		return SDL_APP_SUCCESS;
     	    }
 
@@ -127,6 +142,15 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
     	    case BIND_SNAP_TO_GRID: {
 		snapping_enabled = true;
 		break;
+    	    }
+
+    	    case BIND_EXIT_ACTION: {
+		if (adding_new_wall) {
+		    adding_new_wall = false;
+		}
+		else if (adding_new_point) {
+		    adding_new_point = false;
+		}
     	    }
     	}
     }
@@ -165,6 +189,28 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
 		    if (snapping_enabled) snap_world_pos(&mx, &my);
 		    add_point_to_world(mx, my);
 		    adding_new_point = false;
+		}
+		else if (adding_new_wall) {
+		    // check if wall is over a point, add wall if two points connected
+		    Vec2 new_wall_end = {0};
+		    if (find_point_under_mouse(mx, my, &new_wall_end) || (snapping_enabled && find_nearest_point_in_range(mx, my, &new_wall_end))) {
+		    	if (new_wall_start.x == new_wall_end.x && new_wall_start.y == new_wall_end.y) break;
+			Wall w = {
+			    .v1 = new_wall_start,
+			    .v2 = new_wall_end,
+			    .portal = false
+			};
+			walls[num_walls] = w;
+			num_walls++;
+			adding_new_wall = false;
+		    }
+		}
+		else {
+		    // user must be trying to click on a point - is mouse over a point? start the wall drawing
+		    if (find_point_under_mouse(mx, my, &new_wall_start)) {
+			adding_new_wall = true;
+		    }
+
 		}
     	    }
     	}
@@ -223,20 +269,25 @@ void mouse_to_world(float *mx, float *my) {
 }
 
 // snap a world position to the grid
-void snap_world_pos(float *mx, float *my) {
-   float dx = SDL_fmodf(*mx, grid_square_size);
-   float dy = SDL_fmodf(*my, grid_square_size);
+void snap_world_pos(float *wx, float *wy) {
+   float dx = SDL_fmodf(*wx, grid_square_size);
+   float dy = SDL_fmodf(*wy, grid_square_size);
    if (dx < snap_range) {
-       *mx -= dx;
+       *wx -= dx;
    } else if ((grid_square_size - dx) < snap_range) {
-       *mx += (grid_square_size - dx);
+       *wx += (grid_square_size - dx);
    }
 
    if (dy < snap_range) {
-       *my -= dy;
+       *wy -= dy;
    } else if ((grid_square_size - dy) < snap_range) {
-       *my += (grid_square_size - dy);
+       *wy += (grid_square_size - dy);
    }
+}
+
+void vec2_to_screen(Vec2 *p) {
+    p->x = screen_anchor.x + p->x * zoom_scale;
+    p->y = screen_anchor.y + p->y * zoom_scale;
 }
 
 
@@ -245,6 +296,51 @@ void add_point_to_world(float mx, float my) {
     //mouse_to_world(&mx, &my);
     points[num_points] = (Vec2){mx, my};
     num_points++;
+}
+
+bool find_point_under_mouse(float mx, float my, Vec2* dest) {
+    mouse_to_world(&mx, &my);
+    for (int idx = 0; idx < num_points; idx++) {
+    	Vec2 p = points[idx];
+    	float dx = mx - p.x;
+    	float dy = my - p.y;
+
+    	if (dx * dx + dy * dy <= point_radius * point_radius) {
+    	    *dest = p;
+    	    return true;
+    	}
+
+    }
+    return false;
+}
+
+
+bool point_is_under_mouse(Vec2 p, float mx, float my) {
+    mouse_to_world(&mx, &my);
+    float dx = mx - p.x;
+    float dy = my - p.y;
+
+    if (dx * dx + dy * dy <= point_radius * point_radius) {
+    	return true;
+    }
+    return false;
+}
+
+
+// find the nearest point to the mouse position within 150 world units
+bool find_nearest_point_in_range(float mx, float my, Vec2* dest) {
+    mouse_to_world(&mx, &my);
+    for (int idx = 0; idx < num_points; idx++) {
+    	Vec2 p = points[idx];
+    	float dx = mx - p.x;
+    	float dy = my - p.y;
+    	if (dx * dx + dy * dy <= (point_radius * point_radius) + 150) {
+    	    *dest = p;
+    	    return true;
+    	}
+
+    }
+    return false;
 }
 
 
@@ -261,20 +357,38 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
 
     draw_grid();
 
-    for (int idx = 0; idx < num_points; idx++) {
-    	printf("drawing %d, %f, %f\n", idx, points[idx].x, points[idx].y);
-	draw_circle(points[idx].x, points[idx].y);
-    }
-
     float mx,my;
     SDL_GetMouseState(&mx, &my);
-    mouse_to_world(&mx, &my);
     if (adding_new_point) {
+    	mouse_to_world(&mx, &my);
     	if (snapping_enabled) {
 	    snap_world_pos(&mx, &my);
     	}
-    	draw_circle(mx, my);
+    	draw_circle(mx, my, point_col);
     }
+    else if (adding_new_wall) {
+    	Vec2 line_end = {mx, my};
+    	if (!(snapping_enabled && find_nearest_point_in_range(mx, my, &line_end))) {
+	    mouse_to_world(&line_end.x, &line_end.y);
+    	}
+    	draw_line(new_wall_start, line_end);
+    }
+
+    for (int idx = 0; idx < num_walls; idx++) {
+    	draw_line(walls[idx].v1, walls[idx].v2);
+    }
+
+    SDL_GetMouseState(&mx, &my);
+    for (int idx = 0; idx < num_points; idx++) {
+    	//printf("drawing %d, %f, %f\n", idx, points[idx].x, points[idx].y);
+    	Colour col = point_col;
+    	if (point_is_under_mouse(points[idx], mx, my)) col=hover_col;
+	draw_circle(points[idx].x, points[idx].y, col);
+    }
+
+
+
+
 
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
