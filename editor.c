@@ -1,5 +1,3 @@
-#include <SDL3/SDL_events.h>
-#include <SDL3/SDL_mouse.h>
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <assert.h>
 #include <stdint.h>
@@ -51,7 +49,7 @@ Colour grid_col = {25, 25, 25};
 float grid_square_size = 50;
 float zoom_scale = 1.0;
 float point_radius = 15;
-float snap_range = 5;
+float snap_range = 15;
 
 // user activity variables
 bool move_key_down = false;
@@ -159,9 +157,12 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
     	switch(event->button.button) {
     	    case SDL_BUTTON_RIGHT: {
     	       move_key_down = true;
+    	       break;
     	   }
     	    case SDL_BUTTON_LEFT: {
 		if (adding_new_point) {
+		    mouse_to_world(&mx, &my);
+		    if (snapping_enabled) snap_world_pos(&mx, &my);
 		    add_point_to_world(mx, my);
 		    adding_new_point = false;
 		}
@@ -214,13 +215,34 @@ void calc_fps() {
     }
 }
 
+
+// convert from mouse coordinates to world coordinates, reversing the zooming and screen movement
 void mouse_to_world(float *mx, float *my) {
     *mx = (*mx - screen_anchor.x) / zoom_scale;
     *my = (*my - screen_anchor.y) / zoom_scale;
 }
 
+// snap a world position to the grid
+void snap_world_pos(float *mx, float *my) {
+   float dx = SDL_fmodf(*mx, grid_square_size);
+   float dy = SDL_fmodf(*my, grid_square_size);
+   if (dx < snap_range) {
+       *mx -= dx;
+   } else if ((grid_square_size - dx) < snap_range) {
+       *mx += (grid_square_size - dx);
+   }
+
+   if (dy < snap_range) {
+       *my -= dy;
+   } else if ((grid_square_size - dy) < snap_range) {
+       *my += (grid_square_size - dy);
+   }
+}
+
+
+// add a world position to the points array
 void add_point_to_world(float mx, float my) {
-    mouse_to_world(&mx, &my);
+    //mouse_to_world(&mx, &my);
     points[num_points] = (Vec2){mx, my};
     num_points++;
 }
@@ -249,21 +271,7 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
     mouse_to_world(&mx, &my);
     if (adding_new_point) {
     	if (snapping_enabled) {
-	   float dx = SDL_fmodf(mx, grid_square_size);
-	   float dy = SDL_fmodf(my, grid_square_size);
-	   if (dx < snap_range) {
-	       mx -= dx;
-	   }
-	   if ((grid_square_size - dx) < snap_range) {
-	       mx += (grid_square_size - dx);
-	   }
-	   if (dy < snap_range) {
-	       my -= dy;
-	   }
-
-	   if ((grid_square_size - dy) < snap_range) {
-	       my += (grid_square_size - dy);
-	   }
+	    snap_world_pos(&mx, &my);
     	}
     	draw_circle(mx, my);
     }
