@@ -1,3 +1,4 @@
+#include <SDL3/SDL_mouse.h>
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <assert.h>
 #include <stdint.h>
@@ -24,6 +25,7 @@
 #define BIND_SNAP_TO_GRID SDL_SCANCODE_LSHIFT
 #define BIND_EXIT_ACTION SDL_SCANCODE_ESCAPE
 #define BIND_QUIT SDL_SCANCODE_Q
+#define BIND_MOVE_POINT SDL_SCANCODE_LCTRL
 
 // SDL variables
 SDL_Window *window = NULL;
@@ -37,11 +39,9 @@ Uint32 nframes = 0;
 
 // level storage
 size_t num_sectors;
-size_t num_points;
-size_t num_walls;
 Sector sectors[128];
-LinkedList points = {.head=NULL,.tail=NULL};
-Wall walls[1024];
+LinkedList points = {NULL,NULL};
+LinkedList walls = {NULL,NULL};
 Player player;
 
 // editor variables
@@ -51,8 +51,8 @@ Colour grid_col = {0x10, 0x10, 0x10};
 Colour point_col = {0, 255, 255};
 Colour wall_col = {255, 255, 255};
 Colour hover_col = {0x5f, 0xff, 0xd7};
-float grid_square_size = 50;
-float zoom_scale = 0.85;
+float grid_square_size = 25;
+float zoom_scale = 4.2;
 float point_radius = 3;
 float snap_range = 15;
 
@@ -61,7 +61,9 @@ bool move_key_down = false;
 bool adding_new_point = false;
 bool snapping_enabled = false;
 bool adding_new_wall = false;
-Point new_wall_start = {0};
+bool moving_point = false;
+Point *new_wall_start = {0};
+Point *point_being_moved = NULL;
 
 
 
@@ -82,10 +84,10 @@ void draw_circle(float cx, float cy, Colour col) {
 
 
 // take in world positions
-void draw_line(Vec2 w0, Vec2 w1) {
+void draw_line(Point w0, Point w1) {
     SDL_SetRenderDrawColor(renderer, wall_col.r, wall_col.g, wall_col.b, 255);
-    vec2_to_screen(&w0);
-    vec2_to_screen(&w1);
+    world_to_screen(&w0);
+    world_to_screen(&w1);
     SDL_RenderLine(renderer, w0.x, w0.y, w1.x, w1.y);
 }
 
@@ -153,6 +155,10 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
 		    adding_new_point = false;
 		}
     	    }
+	    case BIND_MOVE_POINT: {
+		moving_point = true;
+		find_point_under_mouse(mx, my, &point_being_moved);
+	   }
     	}
     }
 
@@ -161,6 +167,10 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
     	    case BIND_SNAP_TO_GRID: {
     	    	snapping_enabled = false;
     	    	break;
+    	    }
+    	    case BIND_MOVE_POINT: {
+    	    	moving_point = false;
+    	    	point_being_moved = NULL;
     	    }
     	}
     }
@@ -197,22 +207,24 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
 		}
 		else if (adding_new_wall) {
 		    // check if wall is over a point, add wall if two points connected
-		    Point new_wall_end = {0};
+		    Point *new_wall_end = {0};
 		    if (find_point_under_mouse(mx, my, &new_wall_end) || (snapping_enabled && find_nearest_point_in_range(mx, my, &new_wall_end))) {
-		    	if (new_wall_start.x == new_wall_end.x && new_wall_start.y == new_wall_end.y) break;
-			Wall w = {
-			    .v1 = *(Vec2*)&new_wall_start,
-			    .v2 = *(Vec2*)&new_wall_end,
-			    .portal = false
+		    	if (new_wall_start->x == new_wall_end->x && new_wall_start->y == new_wall_end->y) break;
+		    	EWall *w = calloc(1, sizeof(EWall));
+			*w = (EWall){
+			    .v1 = new_wall_start,
+			    .v2 = new_wall_end,
+			    .show_dbg_window = false
 			};
-			walls[num_walls] = w;
-			num_walls++;
+			LL_push(&walls, w);
 			adding_new_wall = false;
 		    }
 		}
 		else {
 		    // user must be trying to click on a point - is mouse over a point? start the wall drawing
-		    if (find_point_under_mouse(mx, my, &new_wall_start)) {
+		    Point *p = {0};
+		    if (find_point_under_mouse(mx, my, &p)) {
+		    	new_wall_start = p;
 			adding_new_wall = true;
 		    }
 
@@ -221,30 +233,33 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
     	}
     }
 
-    if (event->type == SDL_EVENT_MOUSE_WHEEL) {
-    	if (!igGetIO()->WantCaptureMouse) {
-    	    float dy = event->wheel.y;
-    	    if (event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ) {
-    	    	dy *= -1;
-    	    }
-
-	    float worldx = (mx - screen_anchor.x) / zoom_scale;
-	    float worldy = (my - screen_anchor.y) / zoom_scale;
-
-    	    zoom_scale = max(zoom_scale + (dy/5.0f), 0.1);
-
-    	    screen_anchor.x = mx - worldx * zoom_scale;
-    	    screen_anchor.y = my - worldy * zoom_scale;
+    if (event->type == SDL_EVENT_MOUSE_WHEEL && !igGetIO()->WantCaptureMouse) {
+    	float dy = event->wheel.y;
+    	if (event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ) {
+    	    dy *= -1;
     	}
+
+	float worldx = (mx - screen_anchor.x) / zoom_scale;
+	float worldy = (my - screen_anchor.y) / zoom_scale;
+
+    	zoom_scale = max(zoom_scale + (dy/5.0f), 0.1);
+
+    	screen_anchor.x = mx - worldx * zoom_scale;
+    	screen_anchor.y = my - worldy * zoom_scale;
 
     }
 
-    if (event->type == SDL_EVENT_MOUSE_MOTION && move_key_down) {
-    	if (!igGetIO()->WantCaptureMouse) {
+    if (event->type == SDL_EVENT_MOUSE_MOTION && !igGetIO()->WantCaptureMouse) {
+    	if (move_key_down) {
             float dx = event->motion.xrel;
             float dy = event->motion.yrel;
             screen_anchor.x += dx;
             screen_anchor.y += dy;
+        } else if (point_being_moved != NULL && moving_point) {
+            float dx = event->motion.xrel;
+            float dy = event->motion.yrel;
+            point_being_moved->x += dx/zoom_scale;
+            point_being_moved->y += dy/zoom_scale;
         }
     }
 
@@ -292,7 +307,8 @@ void snap_world_pos(float *wx, float *wy) {
    }
 }
 
-void vec2_to_screen(Vec2 *p) {
+// world to screen coords
+void world_to_screen(Point *p) {
     p->x = screen_anchor.x + p->x * zoom_scale;
     p->y = screen_anchor.y + p->y * zoom_scale;
 }
@@ -304,11 +320,10 @@ void add_point_to_world(float mx, float my) {
     Point *p = calloc(1, sizeof(Point));
     *p = (Point){mx, my, false};
     LL_push(&points, p);
-    num_points++;
 }
 
-// returns true if point is found, and copies point into buffer
-bool find_point_under_mouse(float mx, float my, Point* dest) {
+// returns true if point is found, and copies pointer to point into the pointer provided
+bool find_point_under_mouse(float mx, float my, Point** dest) {
     mouse_to_world(&mx, &my);
     LLNode *cur = NULL;
     while (LL_iter(&points, &cur)) {
@@ -317,7 +332,7 @@ bool find_point_under_mouse(float mx, float my, Point* dest) {
     	float dy = my - p->y;
 
     	if (dx * dx + dy * dy <= point_radius * point_radius) {
-    	    *dest = *p;
+    	    *dest = p;
     	    return true;
     	}
 
@@ -356,7 +371,7 @@ bool point_is_under_mouse(Point p, float mx, float my) {
 
 
 // find the nearest point to the mouse position within 150 world units, and copy into dest buffer
-bool find_nearest_point_in_range(float mx, float my, Point* dest) {
+bool find_nearest_point_in_range(float mx, float my, Point** dest) {
     mouse_to_world(&mx, &my);
     LLNode *cur = NULL;
     while (LL_iter(&points, &cur)) {
@@ -364,7 +379,7 @@ bool find_nearest_point_in_range(float mx, float my, Point* dest) {
     	float dx = mx - p->x;
     	float dy = my - p->y;
     	if (dx * dx + dy * dy <= (point_radius * point_radius) + 150) {
-    	    *dest = *p;
+    	    *dest = p;
     	    return true;
     	}
 
@@ -411,15 +426,18 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
     	draw_circle(mx, my, point_col);
     }
     else if (adding_new_wall) {
-    	Point line_end = {mx, my};
+    	Point line = {mx, my};
+    	Point *line_end = &line;
     	if (!(snapping_enabled && find_nearest_point_in_range(mx, my, &line_end))) {
-	    mouse_to_world(&line_end.x, &line_end.y);
+	    mouse_to_world(&line_end->x, &line_end->y);
     	}
-    	draw_line(*(Vec2*)&new_wall_start, *(Vec2*)&line_end);
+    	draw_line(*new_wall_start, *line_end);
     }
 
-    for (int idx = 0; idx < num_walls; idx++) {
-    	draw_line(walls[idx].v1, walls[idx].v2);
+    LLNode *cur = NULL;
+    while (LL_iter(&walls, &cur)){
+    	EWall *w = (EWall *)cur->item;
+    	draw_line(*w->v1, *w->v2);
     }
 
 
@@ -428,7 +446,7 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
     igNewFrame();
 
     SDL_GetMouseState(&mx, &my);
-    LLNode *cur = NULL;
+    cur = NULL;
     while (LL_iter(&points, &cur)) {
     	//printf("drawing %d, %f, %f\n", idx, points[idx].x, points[idx].y);
     	Colour col = point_col;

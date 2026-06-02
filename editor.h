@@ -16,26 +16,28 @@ typedef struct Point {
 
 // Editor-Wall
 typedef struct EWall {
-    Point *v1, v2;
+    Point *v1;
+    Point *v2;
     bool show_dbg_window;
 } EWall;
+
 
 void mouse_to_world(float *mx, float *my);
 
 void snap_world_pos(float *mx, float *my);
 
-void vec2_to_screen(Vec2 *p);
+void world_to_screen(Point *p);
 
 void add_point_to_world(float mx, float my);
 
-bool find_point_under_mouse(float mx, float my, Point* dest);
+bool find_point_under_mouse(float mx, float my, Point** dest);
 
-bool find_nearest_point_in_range(float mx, float my, Point* dest);
+bool find_nearest_point_in_range(float mx, float my, Point** dest);
 
 Point* get_point_under_mouse(float mx, float my);
 
 void draw_circle(float cx, float cy, Colour col);
 
-void draw_line(Vec2 w0, Vec2 w1);
+void draw_line(Point w0, Point w1);
 
 void draw_grid();
