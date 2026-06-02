@@ -1,4 +1,3 @@
-#include <SDL3/SDL_render.h>
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <assert.h>
 #include <stdint.h>
@@ -9,9 +8,11 @@
 #include <SDL3/SDL_main.h>
 #include "cimgui.h"
 #include "cimgui_impl.h"
+
 #include "editor.h"
 #include "entities.h"
 #include "maths.h"
+#include "ll.h"
 
 #define igGetIO igGetIO_Nil
 #define WIDTH 1280
@@ -39,7 +40,7 @@ size_t num_sectors;
 size_t num_points;
 size_t num_walls;
 Sector sectors[128];
-Vec2 points[1024];
+LinkedList points = {.head=NULL,.tail=NULL};
 Wall walls[1024];
 Player player;
 
@@ -60,7 +61,7 @@ bool move_key_down = false;
 bool adding_new_point = false;
 bool snapping_enabled = false;
 bool adding_new_wall = false;
-Vec2 new_wall_start = {0};
+Point new_wall_start = {0};
 
 
 
@@ -181,6 +182,10 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
     	switch(event->button.button) {
     	    case SDL_BUTTON_RIGHT: {
     	       move_key_down = true;
+    	       Point *p = NULL;
+    	       if (((p = get_point_under_mouse(mx, my)) != NULL)) {
+		  p->show_dbg_window = !p->show_dbg_window;
+    	       }
     	       break;
     	   }
     	    case SDL_BUTTON_LEFT: {
@@ -192,12 +197,12 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
 		}
 		else if (adding_new_wall) {
 		    // check if wall is over a point, add wall if two points connected
-		    Vec2 new_wall_end = {0};
+		    Point new_wall_end = {0};
 		    if (find_point_under_mouse(mx, my, &new_wall_end) || (snapping_enabled && find_nearest_point_in_range(mx, my, &new_wall_end))) {
 		    	if (new_wall_start.x == new_wall_end.x && new_wall_start.y == new_wall_end.y) break;
 			Wall w = {
-			    .v1 = new_wall_start,
-			    .v2 = new_wall_end,
+			    .v1 = *(Vec2*)&new_wall_start,
+			    .v2 = *(Vec2*)&new_wall_end,
 			    .portal = false
 			};
 			walls[num_walls] = w;
@@ -217,18 +222,21 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
     }
 
     if (event->type == SDL_EVENT_MOUSE_WHEEL) {
-    	float dy = event->wheel.y;
-    	if (event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ) {
-    	    dy *= -1;
+    	if (!igGetIO()->WantCaptureMouse) {
+    	    float dy = event->wheel.y;
+    	    if (event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ) {
+    	    	dy *= -1;
+    	    }
+
+	    float worldx = (mx - screen_anchor.x) / zoom_scale;
+	    float worldy = (my - screen_anchor.y) / zoom_scale;
+
+    	    zoom_scale = max(zoom_scale + (dy/5.0f), 0.1);
+
+    	    screen_anchor.x = mx - worldx * zoom_scale;
+    	    screen_anchor.y = my - worldy * zoom_scale;
     	}
 
-	float worldx = (mx - screen_anchor.x) / zoom_scale;
-	float worldy = (my - screen_anchor.y) / zoom_scale;
-
-    	zoom_scale = max(zoom_scale + (dy/5.0f), 0.1);
-
-    	screen_anchor.x = mx - worldx * zoom_scale;
-    	screen_anchor.y = my - worldy * zoom_scale;
     }
 
     if (event->type == SDL_EVENT_MOUSE_MOTION && move_key_down) {
@@ -244,7 +252,6 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
 }
 
 bool open = true;
-
 
 
 void calc_fps() {
@@ -294,19 +301,23 @@ void vec2_to_screen(Vec2 *p) {
 // add a world position to the points array
 void add_point_to_world(float mx, float my) {
     //mouse_to_world(&mx, &my);
-    points[num_points] = (Vec2){mx, my};
+    Point *p = calloc(1, sizeof(Point));
+    *p = (Point){mx, my, false};
+    LL_push(&points, p);
     num_points++;
 }
 
-bool find_point_under_mouse(float mx, float my, Vec2* dest) {
+// returns true if point is found, and copies point into buffer
+bool find_point_under_mouse(float mx, float my, Point* dest) {
     mouse_to_world(&mx, &my);
-    for (int idx = 0; idx < num_points; idx++) {
-    	Vec2 p = points[idx];
-    	float dx = mx - p.x;
-    	float dy = my - p.y;
+    LLNode *cur = NULL;
+    while (LL_iter(&points, &cur)) {
+    	Point *p = (Point *)cur->item;
+    	float dx = mx - p->x;
+    	float dy = my - p->y;
 
     	if (dx * dx + dy * dy <= point_radius * point_radius) {
-    	    *dest = p;
+    	    *dest = *p;
     	    return true;
     	}
 
@@ -314,8 +325,25 @@ bool find_point_under_mouse(float mx, float my, Vec2* dest) {
     return false;
 }
 
+// returns pointer to point in the linked list for direct manipulation
+Point *get_point_under_mouse(float mx, float my) {
+    mouse_to_world(&mx, &my);
+    LLNode *cur = NULL;
+    while (LL_iter(&points, &cur)) {
+    	Point *p = (Point *)cur->item;
+    	float dx = mx - p->x;
+    	float dy = my - p->y;
 
-bool point_is_under_mouse(Vec2 p, float mx, float my) {
+    	if (dx * dx + dy * dy <= point_radius * point_radius) {
+	    return p;
+	}
+    }
+    return NULL;
+
+}
+
+
+bool point_is_under_mouse(Point p, float mx, float my) {
     mouse_to_world(&mx, &my);
     float dx = mx - p.x;
     float dy = my - p.y;
@@ -327,20 +355,36 @@ bool point_is_under_mouse(Vec2 p, float mx, float my) {
 }
 
 
-// find the nearest point to the mouse position within 150 world units
-bool find_nearest_point_in_range(float mx, float my, Vec2* dest) {
+// find the nearest point to the mouse position within 150 world units, and copy into dest buffer
+bool find_nearest_point_in_range(float mx, float my, Point* dest) {
     mouse_to_world(&mx, &my);
-    for (int idx = 0; idx < num_points; idx++) {
-    	Vec2 p = points[idx];
-    	float dx = mx - p.x;
-    	float dy = my - p.y;
+    LLNode *cur = NULL;
+    while (LL_iter(&points, &cur)) {
+    	Point *p = (Point *)cur->item;
+    	float dx = mx - p->x;
+    	float dy = my - p->y;
     	if (dx * dx + dy * dy <= (point_radius * point_radius) + 150) {
-    	    *dest = p;
+    	    *dest = *p;
     	    return true;
     	}
 
     }
     return false;
+}
+
+
+
+void display_point_dbg(LLNode *p_node) {
+    Point *point = (Point *)p_node->item;
+    char title[32];
+    snprintf(title, sizeof(title), "point (%.2f, %.2f)", point->x, point->y);
+    ImGuiWindowFlags flags = 0;
+    if (!igBegin(title, &point->show_dbg_window, flags)) {
+	igEnd();
+	return;
+    }
+
+    igEnd();
 }
 
 
@@ -367,32 +411,41 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
     	draw_circle(mx, my, point_col);
     }
     else if (adding_new_wall) {
-    	Vec2 line_end = {mx, my};
+    	Point line_end = {mx, my};
     	if (!(snapping_enabled && find_nearest_point_in_range(mx, my, &line_end))) {
 	    mouse_to_world(&line_end.x, &line_end.y);
     	}
-    	draw_line(new_wall_start, line_end);
+    	draw_line(*(Vec2*)&new_wall_start, *(Vec2*)&line_end);
     }
 
     for (int idx = 0; idx < num_walls; idx++) {
     	draw_line(walls[idx].v1, walls[idx].v2);
     }
 
+
+    ImGui_ImplSDLRenderer3_NewFrame();
+    ImGui_ImplSDL3_NewFrame();
+    igNewFrame();
+
     SDL_GetMouseState(&mx, &my);
-    for (int idx = 0; idx < num_points; idx++) {
+    LLNode *cur = NULL;
+    while (LL_iter(&points, &cur)) {
     	//printf("drawing %d, %f, %f\n", idx, points[idx].x, points[idx].y);
     	Colour col = point_col;
-    	if (point_is_under_mouse(points[idx], mx, my)) col=hover_col;
-	draw_circle(points[idx].x, points[idx].y, col);
+    	Point *p = (Point *)cur->item;
+    	if (point_is_under_mouse(*p, mx, my)) col=hover_col;
+	draw_circle(p->x, p->y, col);
+	if (p->show_dbg_window) {
+	    display_point_dbg(cur);
+	}
+
     }
 
 
 
 
 
-    ImGui_ImplSDLRenderer3_NewFrame();
-    ImGui_ImplSDL3_NewFrame();
-    igNewFrame();
+
 
 
     igShowDemoWindow(&open);

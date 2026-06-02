@@ -36,3 +36,10 @@ target_compile_definitions(
     CIMGUI_USE_SDL3=1
     CIMGUI_USE_SDLRENDERER3=1
 )
+
+target_compile_options(
+    ${PROJECT_NAME}
+    PRIVATE
+    -g
+    -ggdb
+)

@@ -9,7 +9,16 @@ typedef struct Colour {
     Uint8 r, g, b;
 } Colour;
 
+typedef struct Point {
+    float x, y;
+    bool show_dbg_window;
+} Point;
 
+// Editor-Wall
+typedef struct EWall {
+    Point *v1, v2;
+    bool show_dbg_window;
+} EWall;
 
 void mouse_to_world(float *mx, float *my);
 
@@ -19,10 +28,14 @@ void vec2_to_screen(Vec2 *p);
 
 void add_point_to_world(float mx, float my);
 
-bool find_point_under_mouse(float mx, float my, Vec2* dest);
+bool find_point_under_mouse(float mx, float my, Point* dest);
 
-bool find_nearest_point_in_range(float mx, float my, Vec2* dest);
+bool find_nearest_point_in_range(float mx, float my, Point* dest);
+
+Point* get_point_under_mouse(float mx, float my);
 
 void draw_circle(float cx, float cy, Colour col);
+
+void draw_line(Vec2 w0, Vec2 w1);
 
 void draw_grid();
