@@ -26,6 +26,7 @@
 #define BIND_EXIT_ACTION SDL_SCANCODE_ESCAPE
 #define BIND_QUIT SDL_SCANCODE_Q
 #define BIND_MOVE_POINT SDL_SCANCODE_LCTRL
+#define BIND_DELETE_ENTITY SDL_SCANCODE_X
 
 // SDL variables
 SDL_Window *window = NULL;
@@ -65,6 +66,7 @@ bool adding_new_point = false;
 bool snapping_enabled = false;
 bool adding_new_wall = false;
 bool moving_entity = false;
+bool deleting_entity = false;
 Point *new_wall_start = NULL;
 Point *point_being_moved = NULL;
 EWall *wall_being_moved = NULL;
@@ -342,6 +344,42 @@ void add_wall_to_world(Point *new_wall_end) {
     adding_new_wall = false;
 }
 
+void remove_point(Point *p) {
+    LLNode *cur = NULL;
+    while (LL_iter(&points, &cur)) {
+    	if (cur->item == p) {
+    	    // find walls and remove them as well
+	    LLNode *w_cur = NULL;
+	    LLNode *to_remove[512];
+	    size_t walls_removed = 0;
+	    while (LL_iter(&walls, &w_cur)) {
+	    	EWall *wall = w_cur->item;
+		if (wall->v1 == p || wall->v2 == p) {
+		    to_remove[walls_removed] = w_cur;
+		    walls_removed++;
+		}
+	    }
+	    while (walls_removed > 0) {
+		LL_remove(&walls, to_remove[walls_removed-1]);
+		walls_removed -= 1;
+	    }
+
+	    LL_remove(&points, cur);
+	    return;
+    	}
+    }
+}
+
+void remove_wall(EWall* w) {
+    LLNode *cur = NULL;
+    while (LL_iter(&walls, &cur)) {
+    	if (cur->item == w) {
+	    LL_remove(&walls, cur);
+	    return;
+    	}
+    }
+}
+
 // returns true if point is found, and copies pointer to point into the pointer provided
 bool get_point_under_mouse(float mx, float my, Point** dest) {
     mouse_to_world(&mx, &my);
@@ -375,7 +413,6 @@ bool get_wall_under_mouse(float mx, float my, EWall** dest) {
     	float dy = p1.y - p2.y;
     	float len = SDL_sqrtf(dx*dx + dy*dy);
     	const float shrink = wall_select_distance + point_radius;
-    	if (len <= 2.0f * shrink) return false;
     	dx /= len;
     	dy /= len;
     	p1.x -= dx * shrink;
@@ -429,7 +466,6 @@ bool wall_is_under_mouse(EWall w, float mx, float my) {
     float dy = p1.y - p2.y;
     float len = SDL_sqrtf(dx*dx + dy*dy);
     const float shrink = wall_select_distance + point_radius;
-    if (len <= 2.0f * shrink) return false;
     dx /= len;
     dy /= len;
 
@@ -480,7 +516,7 @@ void display_point_dbg(LLNode *p_node) {
     Point *point = (Point *)p_node->item;
     char title[32];
     snprintf(title, sizeof(title), "Point %d", point->id);
-    ImGuiWindowFlags flags = 0;
+    ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize;
     ImVec2 wsize = {200, 100};
     igSetNextWindowSize(wsize, ImGuiCond_FirstUseEver);
     if (!igBegin(title, &point->show_dbg_window, flags)) {
@@ -491,6 +527,12 @@ void display_point_dbg(LLNode *p_node) {
     igDragFloat("X", &point->x, 0.5f, -FLT_MAX, +FLT_MAX, "%.1f", 0);
     igDragFloat("Y", &point->y, 0.5f, -FLT_MAX, +FLT_MAX, "%.1f", 0);
 
+    igSeparatorText("Options");
+    ImVec2_c size = {0, 0};
+    if (igButton("Delete", size)) {
+	remove_point(point);
+    }
+
     igEnd();
 }
 
@@ -498,8 +540,8 @@ void display_wall_dbg(LLNode *w_node) {
     EWall *wall = (EWall *)w_node->item;
     char title[32];
     snprintf(title, sizeof(title), "Wall %d", wall->id);
-    ImGuiWindowFlags flags = 0;
-    ImVec2 wsize = {250, 300};
+    ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize;
+    ImVec2 wsize = {250, 400};
     igSetNextWindowSize(wsize, ImGuiCond_FirstUseEver);
     if (!igBegin(title, &wall->show_dbg_window, flags)) {
 	igEnd();
@@ -535,6 +577,12 @@ void display_wall_dbg(LLNode *w_node) {
 
     igSeparatorText("Flags");
     igCheckbox("Portal", &wall->is_portal);
+
+    igSeparatorText("Options");
+    ImVec2_c size = {0, 0};
+    if (igButton("Delete", size)) {
+	remove_wall(wall);
+    }
 
     igEnd();
 }

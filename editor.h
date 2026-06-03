@@ -35,6 +35,10 @@ void add_point_to_world(float wx, float wy);
 
 void add_wall_to_world(Point *new_wall_end);
 
+void remove_point(Point* p);
+
+void remove_wall(EWall* w);
+
 bool find_nearest_point_in_range(float mx, float my, Point** dest);
 
 bool get_point_under_mouse(float mx, float my, Point** dest);

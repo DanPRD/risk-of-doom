@@ -46,6 +46,7 @@ bool LL_remove(LinkedList *l, LLNode *node) {
     	l->tail = node->prev;
     }
 
+    free(node->item);
     free(node);
     
     return true;
