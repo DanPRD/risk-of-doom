@@ -27,19 +27,19 @@ typedef struct EWall {
 
 void mouse_to_world(float *mx, float *my);
 
-void snap_world_pos(float *mx, float *my);
+void snap_world_pos(float *wx, float *wy);
 
 void world_to_screen(Point *p);
 
-void add_point_to_world(float mx, float my);
+void add_point_to_world(float wx, float wy);
 
-bool find_point_under_mouse(float mx, float my, Point** dest);
+void add_wall_to_world(Point *new_wall_end);
 
 bool find_nearest_point_in_range(float mx, float my, Point** dest);
 
-Point* get_point_under_mouse(float mx, float my);
+bool get_point_under_mouse(float mx, float my, Point** dest);
 
-EWall* get_wall_under_mouse(float mx, float my);
+bool get_wall_under_mouse(float mx, float my, EWall** dest);
 
 void draw_circle(float cx, float cy, Colour col);
 

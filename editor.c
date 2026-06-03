@@ -65,7 +65,7 @@ bool adding_new_point = false;
 bool snapping_enabled = false;
 bool adding_new_wall = false;
 bool moving_entity = false;
-Point *new_wall_start = {0};
+Point *new_wall_start = NULL;
 Point *point_being_moved = NULL;
 EWall *wall_being_moved = NULL;
 
@@ -161,8 +161,8 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
     	    }
 	    case BIND_MOVE_POINT: {
 		moving_entity = true;
-		find_point_under_mouse(mx, my, &point_being_moved);
-		wall_being_moved = get_wall_under_mouse(mx, my);
+		get_point_under_mouse(mx, my, &point_being_moved);
+		get_wall_under_mouse(mx, my, &wall_being_moved)	;
 	   }
     	}
     }
@@ -198,12 +198,12 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
     	    case SDL_BUTTON_RIGHT: {
     	       move_key_down = true;
     	       Point *p = NULL;
-    	       if (((p = get_point_under_mouse(mx, my)) != NULL)) {
-		  p->show_dbg_window = !p->show_dbg_window;
-    	       }
     	       EWall *w = NULL;
-    	       if (((w = get_wall_under_mouse(mx, my)) != NULL)) {
-		    w->show_dbg_window = !w->show_dbg_window;
+    	       if (get_point_under_mouse(mx, my, &p)) {
+    	       	   p->show_dbg_window = !p->show_dbg_window;
+    	       }
+    	       if (get_wall_under_mouse(mx, my, &w)) {
+    	       	   w->show_dbg_window = !w->show_dbg_window;
     	       }
     	       break;
     	   }
@@ -217,23 +217,15 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
 		else if (adding_new_wall) {
 		    // check if wall is over a point, add wall if two points connected
 		    Point *new_wall_end = {0};
-		    if (find_point_under_mouse(mx, my, &new_wall_end) || (snapping_enabled && find_nearest_point_in_range(mx, my, &new_wall_end))) {
-		    	if (new_wall_start->x == new_wall_end->x && new_wall_start->y == new_wall_end->y) break;
-		    	EWall *w = calloc(1, sizeof(EWall));
-			*w = (EWall){
-			    .v1 = new_wall_start,
-			    .v2 = new_wall_end,
-			    .id = wallid_counter++,
-			    .show_dbg_window = false
-			};
-			LL_push(&walls, w);
-			adding_new_wall = false;
+		    if (get_point_under_mouse(mx, my, &new_wall_end) || (snapping_enabled && find_nearest_point_in_range(mx, my, &new_wall_end))) {
+			if (new_wall_start->x == new_wall_end->x && new_wall_start->y == new_wall_end->y) break;
+			add_wall_to_world(new_wall_end);
 		    }
 		}
 		else {
 		    // user must be trying to click on a point - is mouse over a point? start the wall drawing
 		    Point *p = {0};
-		    if (find_point_under_mouse(mx, my, &p)) {
+		    if (get_point_under_mouse(mx, my, &p)) {
 		    	new_wall_start = p;
 			adding_new_wall = true;
 		    }
@@ -245,9 +237,7 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
 
     if (event->type == SDL_EVENT_MOUSE_WHEEL && !igGetIO()->WantCaptureMouse) {
     	float dy = event->wheel.y;
-    	if (event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ) {
-    	    dy *= -1;
-    	}
+    	if (event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ) dy *= -1;
 
 	float worldx = (mx - screen_anchor.x) / zoom_scale;
 	float worldy = (my - screen_anchor.y) / zoom_scale;
@@ -260,19 +250,15 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
     }
 
     if (event->type == SDL_EVENT_MOUSE_MOTION && !igGetIO()->WantCaptureMouse) {
+    	float dx = event->motion.xrel;
+        float dy = event->motion.yrel;
     	if (move_key_down) {
-            float dx = event->motion.xrel;
-            float dy = event->motion.yrel;
             screen_anchor.x += dx;
             screen_anchor.y += dy;
         } else if (point_being_moved != NULL && moving_entity) {
-            float dx = event->motion.xrel;
-            float dy = event->motion.yrel;
             point_being_moved->x += dx/zoom_scale;
             point_being_moved->y += dy/zoom_scale;
         } else if (wall_being_moved != NULL && moving_entity) {
-            float dx = event->motion.xrel;
-            float dy = event->motion.yrel;
             wall_being_moved->v1->x += dx/zoom_scale;
             wall_being_moved->v1->y += dy/zoom_scale;
             wall_being_moved->v2->x += dx/zoom_scale;
@@ -293,7 +279,7 @@ void calc_fps() {
 	double fps = nframes * 1000.0 / (now - fps_last);
 
 	char title[128];
-	SDL_snprintf(title, sizeof(title), "Meow - FPS: %.1f", fps);
+	SDL_snprintf(title, sizeof(title), "Editor FPS: %.1f", fps);
 	SDL_SetWindowTitle(window, title);
 
 	nframes = 0;
@@ -333,15 +319,31 @@ void world_to_screen(Point *p) {
 
 
 // add a world position to the points array
-void add_point_to_world(float mx, float my) {
-    //mouse_to_world(&mx, &my);
+void add_point_to_world(float wx, float wy) {
     Point *p = calloc(1, sizeof(Point));
-    *p = (Point){mx, my, pointid_counter++, false};
+    *p = (Point){
+    	.x = wx,
+    	.y = wy,
+    	.id = pointid_counter++,
+    	.show_dbg_window = false
+    };
     LL_push(&points, p);
 }
 
+void add_wall_to_world(Point *new_wall_end) {
+    EWall *w = calloc(1, sizeof(EWall));
+    *w = (EWall){
+	.v1 = new_wall_start,
+	.v2 = new_wall_end,
+	.id = wallid_counter++,
+	.show_dbg_window = false
+    };
+    LL_push(&walls, w);
+    adding_new_wall = false;
+}
+
 // returns true if point is found, and copies pointer to point into the pointer provided
-bool find_point_under_mouse(float mx, float my, Point** dest) {
+bool get_point_under_mouse(float mx, float my, Point** dest) {
     mouse_to_world(&mx, &my);
     LLNode *cur = NULL;
     while (LL_iter(&points, &cur)) {
@@ -358,33 +360,15 @@ bool find_point_under_mouse(float mx, float my, Point** dest) {
     return false;
 }
 
-// returns pointer to point in the linked list for direct manipulation
-Point *get_point_under_mouse(float mx, float my) {
-    mouse_to_world(&mx, &my);
-    LLNode *cur = NULL;
-    while (LL_iter(&points, &cur)) {
-    	Point *p = (Point *)cur->item;
-    	float dx = mx - p->x;
-    	float dy = my - p->y;
-
-    	if (dx * dx + dy * dy <= point_radius * point_radius) {
-	    return p;
-	}
-    }
-    return NULL;
-
-}
-
 
 // returns wall under mouse within 30 world units (by seeing if the closest point on the line is atleast 5 units away)
-EWall *get_wall_under_mouse(float mx, float my) {
+bool get_wall_under_mouse(float mx, float my, EWall** dest) {
     mouse_to_world(&mx, &my);
     LLNode *cur = NULL;
     while (LL_iter(&walls, &cur)) {
     	EWall *w = (EWall *)cur->item;
     	Point p1 = *w->v1;
     	Point p2 = *w->v2;
-
 
     	// shrink line segment so that the visual points and the wall cant be selected at the same time
     	float dx = p1.x - p2.x;
@@ -394,11 +378,11 @@ EWall *get_wall_under_mouse(float mx, float my) {
     	if (len <= 2.0f * shrink) return false;
     	dx /= len;
     	dy /= len;
-
     	p1.x -= dx * shrink;
     	p1.y -= dy * shrink;
     	p2.x += dx * shrink;
     	p2.y += dy * shrink;
+
     	// do distance calculation
     	dx = p1.x - p2.x;
     	dy = p1.y - p2.y;
@@ -412,14 +396,15 @@ EWall *get_wall_under_mouse(float mx, float my) {
     	dy = my - proj.y;
     	float distance = dx*dx + dy*dy;
     	if (distance <= 5*5) {
-    	    return w;
+    	    *dest = w;
+    	    return true;
     	}
 
     }
-    return NULL;
+    return false;
 }
 
-
+// check if given point is under the mouse, accounting for visual point radius
 bool point_is_under_mouse(Point p, float mx, float my) {
     mouse_to_world(&mx, &my);
     float dx = mx - p.x;
@@ -432,7 +417,7 @@ bool point_is_under_mouse(Point p, float mx, float my) {
 }
 
 
-// within 5 world units of the mouse (bcos lines are thin)
+// check if given wall is within 5 world units of the mouse (bcos lines are thin)
 bool wall_is_under_mouse(EWall w, float mx, float my) {
     mouse_to_world(&mx, &my);
     Point p1 = *w.v1;
@@ -472,6 +457,7 @@ bool wall_is_under_mouse(EWall w, float mx, float my) {
 
 
 // find the nearest point to the mouse position within 150 world units, and copy into dest buffer
+// (used for snapping to points)
 bool find_nearest_point_in_range(float mx, float my, Point** dest) {
     mouse_to_world(&mx, &my);
     LLNode *cur = NULL;
@@ -520,7 +506,7 @@ void display_wall_dbg(LLNode *w_node) {
 	return;
     }
 
-
+    // wall center
     float wcx = (wall->v1->x + wall->v2->x) * 0.5f;
     float wcy = (wall->v1->y + wall->v2->y) * 0.5f;
     float nwcx = wcx;
@@ -557,16 +543,11 @@ void display_wall_dbg(LLNode *w_node) {
 SDL_AppResult SDL_AppIterate(void *appstate) {
     nframes++;
     calc_fps();
-    //printf("zs: %f, sa: (%f, %f) REAL_sa (%f, %f)", zoom_scale, screen_anchor.x, screen_anchor.y, screen_anchor.x/zoom_scale, screen_anchor.y/zoom_scale);
-
-
     SDL_SetRenderDrawColor(renderer, bg_col.r, bg_col.g, bg_col.b, 255);
     SDL_RenderClear(renderer);
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     igNewFrame();
-
-
 
     draw_grid();
 
@@ -613,15 +594,7 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
 
     }
 
-
-
-
-
-
-
-
     igShowDemoWindow(&open);
-
     igRender();
     ImDrawData *draw_data = igGetDrawData();
     ImGui_ImplSDLRenderer3_RenderDrawData(draw_data, renderer);
