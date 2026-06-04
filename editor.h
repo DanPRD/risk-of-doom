@@ -41,6 +41,8 @@ void remove_wall(EWall* w);
 
 bool find_nearest_point_in_range(float mx, float my, Point** dest);
 
+bool player_under_mouse(float mx, float my);
+
 bool get_point_under_mouse(float mx, float my, Point** dest);
 
 bool get_wall_under_mouse(float mx, float my, EWall** dest);

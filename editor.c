@@ -27,6 +27,7 @@
 #define BIND_QUIT SDL_SCANCODE_Q
 #define BIND_MOVE_POINT SDL_SCANCODE_LCTRL
 #define BIND_DELETE_ENTITY SDL_SCANCODE_X
+#define BIND_CREATE_PLAYER SDL_SCANCODE_P
 
 // SDL variables
 SDL_Window *window = NULL;
@@ -43,7 +44,7 @@ size_t num_sectors;
 Sector sectors[128];
 LinkedList points = {NULL,NULL};
 LinkedList walls = {NULL,NULL};
-Player player;
+Player player = { {FLT_MAX, FLT_MAX, 0} }; // x,y coords are set to FLT_MAX when player position has not been set
 
 // editor variables
 Vec2 screen_anchor = {0, 0};
@@ -52,6 +53,7 @@ Colour grid_col = {0x10, 0x10, 0x10};
 Colour point_col = {0, 255, 255};
 Colour wall_col = {255, 255, 255};
 Colour hover_col = {0x5f, 0xff, 0xd7};
+Colour player_col = {0x28, 0xff, 0x6b};
 const float grid_square_size = 25;
 float zoom_scale = 4.2;
 const float point_radius = 1.5;
@@ -67,9 +69,12 @@ bool snapping_enabled = false;
 bool adding_new_wall = false;
 bool moving_entity = false;
 bool deleting_entity = false;
+bool creating_player = false;
+bool show_dbg_player = false;
 Point *new_wall_start = NULL;
 Point *point_being_moved = NULL;
 EWall *wall_being_moved = NULL;
+bool player_being_moved = NULL;
 
 
 
@@ -114,6 +119,9 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     renderer = SDL_CreateRenderer(window, NULL);
     texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING, WIDTH, HEIGHT);
     keyboard = SDL_GetKeyboardState(NULL);
+    player.camera.yaw = 1.8f;
+    player.camera.yawcos = SDL_cosf(player.camera.yaw);
+    player.camera.yawsin = SDL_sinf(player.camera.yaw);
 
     igCreateContext(NULL);
     ImGuiIO *io = igGetIO();
@@ -160,12 +168,25 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
 		else if (adding_new_point) {
 		    adding_new_point = false;
 		}
+		break;
     	    }
+
 	    case BIND_MOVE_POINT: {
 		moving_entity = true;
-		get_point_under_mouse(mx, my, &point_being_moved);
-		get_wall_under_mouse(mx, my, &wall_being_moved)	;
+		if (get_point_under_mouse(mx, my, &point_being_moved)) break;
+		if (player_under_mouse(mx, my)) {
+		    player_being_moved = true;
+		    break;
+		}
+		if (get_wall_under_mouse(mx, my, &wall_being_moved)) break;
+
+		break;
 	   }
+
+	    case BIND_CREATE_PLAYER: {
+	    	creating_player = !creating_player;
+	    	break;
+	    }
     	}
     }
 
@@ -178,6 +199,8 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
     	    case BIND_MOVE_POINT: {
     	    	moving_entity = false;
     	    	point_being_moved = NULL;
+    	    	wall_being_moved = NULL;
+    	    	player_being_moved = false;
     	    }
     	}
     }
@@ -204,7 +227,10 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
     	       if (get_point_under_mouse(mx, my, &p)) {
     	       	   p->show_dbg_window = !p->show_dbg_window;
     	       }
-    	       if (get_wall_under_mouse(mx, my, &w)) {
+    	       else if (player_under_mouse(mx, my)) {
+    	       	   show_dbg_player = !show_dbg_player;
+    	       }
+    	       else if (get_wall_under_mouse(mx, my, &w)) {
     	       	   w->show_dbg_window = !w->show_dbg_window;
     	       }
     	       break;
@@ -223,6 +249,12 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
 			if (new_wall_start->x == new_wall_end->x && new_wall_start->y == new_wall_end->y) break;
 			add_wall_to_world(new_wall_end);
 		    }
+		} else if (creating_player) {
+		    mouse_to_world(&mx, &my);
+		    if (snapping_enabled) snap_world_pos(&mx, &my);
+		    player.pos.x = mx;
+		    player.pos.y = my;
+		    creating_player = false;
 		}
 		else {
 		    // user must be trying to click on a point - is mouse over a point? start the wall drawing
@@ -265,7 +297,9 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
             wall_being_moved->v1->y += dy/zoom_scale;
             wall_being_moved->v2->x += dx/zoom_scale;
             wall_being_moved->v2->y += dy/zoom_scale;
-
+        } else if (player_being_moved && moving_entity) {
+            player.pos.x += dx/zoom_scale;
+            player.pos.y += dy/zoom_scale;
         }
     }
 
@@ -377,6 +411,17 @@ void remove_wall(EWall* w) {
 	    LL_remove(&walls, cur);
 	    return;
     	}
+    }
+}
+
+bool player_under_mouse(float mx, float my) {
+    mouse_to_world(&mx, &my);
+    float dx = mx - player.pos.x;
+    float dy = my - player.pos.y;
+    if (dx * dx + dy * dy <= point_radius * point_radius) {
+    	return true;
+    } else {
+    	return false;
     }
 }
 
@@ -587,6 +632,35 @@ void display_wall_dbg(LLNode *w_node) {
     igEnd();
 }
 
+void display_player_dbg() {
+    ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize;
+    ImVec2 wsize = {0, 0};
+    igSetNextWindowSize(wsize, ImGuiCond_FirstUseEver);
+    if (!igBegin("Player", &show_dbg_player, flags)) {
+	igEnd();
+	return;
+    }
+
+    igSeparatorText("Position");
+    igDragFloat3("xyz", (float *)&player.pos, 0.5f, -FLT_MAX, FLT_MAX, "%.1f", 0);
+
+    igSeparatorText("Camera");
+    if (igDragFloat("yaw", &player.camera.yaw, 0.01f, 0, 2*PI, "%.2f", 0)) {
+	player.camera.yawsin = SDL_sinf(player.camera.yaw);
+	player.camera.yawcos = SDL_cosf(player.camera.yaw);
+    }
+    igDragFloat("pitch", &player.camera.pitch, 1.0f, -1000, 1000, "%.0f", 0);
+
+    igSeparatorText("Options");
+    ImVec2_c size = {0, 0};
+    if (igButton("Delete", size)) {
+    	player.pos.x = FLT_MAX;
+    	player.pos.y = FLT_MAX;
+    }
+
+    igEnd();
+}
+
 
 SDL_AppResult SDL_AppIterate(void *appstate) {
     nframes++;
@@ -603,9 +677,7 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
     SDL_GetMouseState(&mx, &my);
     if (adding_new_point) {
     	mouse_to_world(&mx, &my);
-    	if (snapping_enabled) {
-	    snap_world_pos(&mx, &my);
-    	}
+    	if (snapping_enabled) snap_world_pos(&mx, &my);
     	draw_circle(mx, my, point_col);
     }
     else if (adding_new_wall) {
@@ -615,6 +687,10 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
 	    mouse_to_world(&line_end->x, &line_end->y);
     	}
     	draw_line(*new_wall_start, *line_end, wall_col);
+    } else if (creating_player) {
+    	mouse_to_world(&mx, &my);
+    	if (snapping_enabled) snap_world_pos(&mx, &my);
+    	draw_circle(mx, my, player_col);
     }
 
     LLNode *cur = NULL;
@@ -640,6 +716,20 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
 	    display_point_dbg(cur);
 	}
 
+    }
+
+    const float view_direction_len = 7.0f;
+    if (player.pos.x != FLT_MAX && player.pos.y != FLT_MAX) {
+	Point look_direction = {
+	    .x = player.pos.x + (view_direction_len * player.camera.yawcos),
+	    .y = player.pos.y + (view_direction_len * player.camera.yawsin),
+	};
+	Colour col = player_col;
+	if (player_under_mouse(mx, my)) col=hover_col;
+	Point ppoint = {player.pos.x, player.pos.y};
+	draw_line(ppoint, look_direction, wall_col);
+	draw_circle(player.pos.x, player.pos.y, col);
+	if (show_dbg_player) display_player_dbg();
     }
 
     igShowDemoWindow(&open);
