@@ -24,6 +24,11 @@ typedef struct EWall {
     bool show_dbg_window, is_portal;
 } EWall;
 
+typedef struct ESector {
+    size_t idx, num_walls;
+    float floor, ceil;
+    EWall *walls;
+} ESector;
 
 void mouse_to_world(float *mx, float *my);
 
@@ -52,3 +57,8 @@ void draw_circle(float cx, float cy, Colour col);
 void draw_line(Point w0, Point w1, Colour col);
 
 void draw_grid();
+
+bool load_map();
+
+bool save_map();
+
