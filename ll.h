@@ -52,6 +52,16 @@ bool LL_remove(LinkedList *l, LLNode *node) {
     return true;
 }
 
+// purge list nodes without caring for what the item is
+void LL_purge(LinkedList *l) {
+    LLNode *cur = l->head;
+    while (cur != NULL) {
+    	LLNode *next = cur->next;
+    	free(cur);
+    	cur = next;
+    }
+}
+
 bool LL_iter(LinkedList *l, LLNode **current) {
     if (l->head == NULL) return false;
     if (*current == NULL) {

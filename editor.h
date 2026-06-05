@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "ll.h"
+
 typedef struct Colour {
     Uint8 r, g, b;
 } Colour;
@@ -20,14 +22,13 @@ typedef struct EWall {
     Point *v1;
     Point *v2;
     int id;
-    float floor, ceil;
     bool show_dbg_window, is_portal;
 } EWall;
 
 typedef struct ESector {
     size_t idx, num_walls;
     float floor, ceil;
-    EWall *walls;
+    LinkedList walls;
 } ESector;
 
 void mouse_to_world(float *mx, float *my);
@@ -57,6 +58,10 @@ void draw_circle(float cx, float cy, Colour col);
 void draw_line(Point w0, Point w1, Colour col);
 
 void draw_grid();
+
+void create_sector();
+
+void remove_sector(LLNode * node);
 
 bool load_map();
 

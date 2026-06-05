@@ -42,9 +42,6 @@ SDL_Texture *texture = NULL;
 Uint64 fps_last = 0;
 Uint32 nframes = 0;
 
-// level storage
-size_t num_sectors;
-Sector sectors[128];
 
 const char save_dir[8] = "./maps/";
 
@@ -56,6 +53,8 @@ Colour point_col = {0, 255, 255};
 Colour wall_col = {255, 255, 255};
 Colour hover_col = {0x5f, 0xff, 0xd7};
 Colour player_col = {0x28, 0xff, 0x6b};
+Colour portal_col = {0xe9, 0x92, 0xfc};
+Colour editing_col = {0x28, 0xff, 0x6b};
 const float grid_square_size = 25;
 float zoom_scale = 4.2;
 const float point_radius = 1.5;
@@ -63,12 +62,14 @@ const float snap_range = 15;
 const float wall_select_distance = 5.0f;
 int pointid_counter = 0;
 int wallid_counter = 0;
+int sectorid_counter = 0;
 char map_name[64];
 
 // user activity variables
 static struct {
-    LinkedList points, walls;
+    LinkedList points, walls, sectors;
     Point *point_to_delete; // this is to fix weird timing bugs when deleting a point and it incurs a use-after-free when rendering the same point
+    int editing_sector;
     struct {
     	bool move_key_down;
     	bool adding_new_point;
@@ -256,8 +257,14 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
     	    case SDL_BUTTON_LEFT: {
     	    	if (state.sector_select.active) {
     	    	    state.sector_select.active = false;
+    	    	    mouse_to_world(&mx, &my);
+    	    	    state.sector_select.end.x = mx;
+    	    	    state.sector_select.end.y = my;
+    	    	    create_sector();
     	    	    state.sector_select.start.x = FLT_MAX;
     	    	    state.sector_select.start.y = FLT_MAX;
+    	    	    state.sector_select.end.x = FLT_MAX;
+    	    	    state.sector_select.end.y = FLT_MAX;
 
     	    	}
     	    }
@@ -681,10 +688,6 @@ void display_wall_dbg(LLNode *w_node) {
     igDragFloat2("v2", (float *)wall->v2, 0.5f, -FLT_MAX, FLT_MAX, "%.1f", 0);
 
     igSeparatorText("Heights");
-    igDragFloat("Floor", &wall->floor, 0.5f, -FLT_MAX, +FLT_MAX, "%.1f", 0);
-    igDragFloat("Ceiling", &wall->ceil, 0.5f, -FLT_MAX, +FLT_MAX, "%.1f", 0);
-
-
     igSeparatorText("Flags");
     igCheckbox("Portal", &wall->is_portal);
 
@@ -751,7 +754,79 @@ void display_editor_menu() {
     	}
     }
 
+
+    igSeparatorText("Sectors");
+    LLNode *cur = NULL;
+    while (LL_iter(&state.sectors, &cur)) {
+    	ESector *sect = cur->item;
+    	char title[32];
+    	snprintf(title, sizeof(title), "sector %lu", sect->idx);
+    	igSetNextItemOpen(state.editing_sector == sect->idx, ImGuiCond_Always);
+    	if (igTreeNode_Str(title)) {
+    	    if (igIsItemClicked(0)) state.editing_sector = sect->idx;
+    	    igDragFloat("Floor", &sect->floor, 0.5f, -FLT_MAX, +FLT_MAX, "%.1f", 0);
+	    igDragFloat("Ceiling", &sect->ceil, 0.5f, -FLT_MAX, +FLT_MAX, "%.1f", 0);
+	    if (igButton("Delete", size)) {
+	    	remove_sector(cur);
+	    }
+	    if (igTreeNode_Str("walls")) {
+	    	LLNode *w_cur = NULL;
+	    	while (LL_iter(&sect->walls, &w_cur)) {
+	    	    EWall *w = w_cur->item;
+	    	    char wall_title[32];
+	    	    snprintf(wall_title, sizeof(wall_title), "wall %d", w->id);
+	    	    igText(wall_title);
+	    	}
+	    	igTreePop();
+	    }
+
+
+	    igTreePop();
+    	} else if (igIsItemClicked(0) && state.editing_sector == sect->idx) {
+            state.editing_sector = -1;
+	}
+    }
     igEnd();
+}
+
+void create_sector() {
+
+    float xbound_hi, xbound_lo, ybound_hi, ybound_lo;
+    xbound_hi = max(state.sector_select.end.x, state.sector_select.start.x);
+    xbound_lo = min(state.sector_select.end.x, state.sector_select.start.x);
+    ybound_hi = max(state.sector_select.end.y, state.sector_select.start.y);
+    ybound_lo = min(state.sector_select.end.y, state.sector_select.start.y);
+
+    ESector *sect = calloc(1, sizeof(ESector));
+    sect->walls = (LinkedList){NULL, NULL};
+
+    LLNode *cur = NULL;
+    size_t num_walls = 0;
+    while (LL_iter(&state.walls, &cur)) {
+    	EWall *wall = cur->item;
+    	if (inrange(wall->v1->x, xbound_lo, xbound_hi) &&
+    	    inrange(wall->v1->y, ybound_lo, ybound_hi) &&
+    	    inrange(wall->v2->x, xbound_lo, xbound_hi) &&
+    	    inrange(wall->v2->y, ybound_lo, ybound_hi)){
+    	    LL_push(&sect->walls, wall);
+    	    num_walls++;
+    	}
+    }
+    if (num_walls == 0) {
+    	free(sect);
+    	return;
+    }
+    sect->idx = sectorid_counter++;
+    sect->num_walls = num_walls;
+    LL_push(&state.sectors, sect);
+}
+
+void remove_sector(LLNode *node) {
+    ESector *sect = node->item;
+    if (state.editing_sector == sect->idx) state.editing_sector = -1;
+    LL_purge(&sect->walls);
+    LL_remove(&state.sectors, node);
+
 }
 
 
@@ -771,6 +846,7 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
     	state.point_to_delete = NULL;
     }
 
+    // draw the pseudo lines/points when creating new ones
     float mx,my;
     SDL_GetMouseState(&mx, &my);
     if (state.flags.adding_new_point) {
@@ -791,17 +867,42 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
     	draw_circle(mx, my, player_col);
     }
 
+
+    // get the current sector we are editing
+    ESector *sect = NULL;
     LLNode *cur = NULL;
+    while (LL_iter(&state.sectors, &cur)) {
+    	ESector *s = cur->item;
+    	if (s->idx == state.editing_sector) {
+    	    sect = s;
+    	    break;
+    	}
+    }
+
+    // draw walls
+    cur = NULL;
     while (LL_iter(&state.walls, &cur)){
     	EWall *w = (EWall *)cur->item;
     	Colour col = wall_col;
-    	if (wall_is_under_mouse(*w, mx, my)) col=hover_col;
+	// check if wall is in current sector being editied
+	if (sect != NULL) {
+	    LLNode *s_cur = NULL;
+	    while (LL_iter(&sect->walls, &s_cur)) {
+	    	EWall *s_wall = s_cur->item;
+	    	if (s_wall == w) {
+	    	    col = w->is_portal ? portal_col : editing_col;
+	    	    break;
+	    	}
+	    }
+	}
+	if (wall_is_under_mouse(*w, mx, my)) col=hover_col;
     	draw_line(*w->v1, *w->v2, col);
     	if (w->show_dbg_window) {
     	    display_wall_dbg(cur);
     	}
     }
 
+    // draw points
     SDL_GetMouseState(&mx, &my);
     cur = NULL;
     while (LL_iter(&state.points, &cur)) {
@@ -816,6 +917,7 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
 
     }
 
+    // draw player
     const float view_direction_len = 7.0f;
     if (state.player.entity.pos.x != FLT_MAX && state.player.entity.pos.y != FLT_MAX) {
 	Point look_direction = {
@@ -830,6 +932,7 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
 	if (state.player.show_dbg) display_player_dbg();
     }
 
+    // draw sector selection box
     if (state.sector_select.active && state.sector_select.start.x != FLT_MAX && state.sector_select.start.y != FLT_MAX) {
     	mouse_to_world(&mx, &my);
     	Point tr = {mx, state.sector_select.start.y};
