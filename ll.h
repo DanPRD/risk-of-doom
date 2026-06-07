@@ -74,3 +74,7 @@ bool LL_iter(LinkedList *l, LLNode **current) {
     }
     return false;
 }
+
+void LL_reverse(LinkedList *l) {
+
+}

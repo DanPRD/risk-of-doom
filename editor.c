@@ -1,5 +1,7 @@
 #include <SDL3/SDL_init.h>
 #include <errno.h>
+#include <string.h>
+#include <unistd.h>
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <assert.h>
 #include <stdint.h>
@@ -44,6 +46,7 @@ Uint32 nframes = 0;
 
 
 const char save_dir[8] = "./maps/";
+bool show_demo = false;
 
 // editor variables
 Vec2 screen_anchor = {0, 0};
@@ -55,11 +58,11 @@ Colour hover_col = {0x5f, 0xff, 0xd7};
 Colour player_col = {0x28, 0xff, 0x6b};
 Colour portal_col = {0xe9, 0x92, 0xfc};
 Colour editing_col = {0x28, 0xff, 0x6b};
-const float grid_square_size = 25;
-float zoom_scale = 4.2;
-const float point_radius = 1.5;
-const float snap_range = 15;
-const float wall_select_distance = 5.0f;
+float grid_square_size = 10.0f;
+float zoom_scale = 30;
+float point_radius = 0.2f;
+float snap_range = 0.75f;
+float wall_select_distance = 0.5f;
 int pointid_counter = 0;
 int wallid_counter = 0;
 int sectorid_counter = 0;
@@ -69,6 +72,7 @@ char map_name[64];
 static struct {
     LinkedList points, walls, sectors;
     Point *point_to_delete; // this is to fix weird timing bugs when deleting a point and it incurs a use-after-free when rendering the same point
+    LLNode *sector_to_delete;
     int editing_sector;
     struct {
     	bool move_key_down;
@@ -153,7 +157,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     igCreateContext(NULL);
     ImGuiIO *io = igGetIO();
     io->ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    io->ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+io->ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
 
     igStyleColorsDark(NULL);
 
@@ -314,6 +318,7 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
 		    if (state.flags.snapping_enabled) snap_world_pos(&mx, &my);
 		    state.player.entity.pos.x = mx;
 		    state.player.entity.pos.y = my;
+		    state.player.entity.pos.z = 1.5f;
 		    state.player.creating = false;
 		} else if (state.sector_select.active) {
 		    if (state.sector_select.start.x == FLT_MAX && state.sector_select.start.y == FLT_MAX) {
@@ -343,7 +348,9 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
 	float worldx = (mx - screen_anchor.x) / zoom_scale;
 	float worldy = (my - screen_anchor.y) / zoom_scale;
 
-    	zoom_scale = max(zoom_scale + (dy/5.0f), 0.1);
+	float scaling = (SDL_powf(zoom_scale, 1.005f)) - zoom_scale;
+	scaling *= (dy > 0 ? 1 : -1);
+    	zoom_scale = max(zoom_scale + scaling + dy/5.0f, 0.1);
 
     	screen_anchor.x = mx - worldx * zoom_scale;
     	screen_anchor.y = my - worldy * zoom_scale;
@@ -399,19 +406,27 @@ void mouse_to_world(float *mx, float *my) {
 
 // snap a world position to the grid
 void snap_world_pos(float *wx, float *wy) {
-   float dx = SDL_fmodf(*wx, grid_square_size);
-   float dy = SDL_fmodf(*wy, grid_square_size);
-   if (dx < snap_range) {
+    float dx = SDL_fmodf(*wx, grid_square_size);
+    float dy = SDL_fmodf(*wy, grid_square_size);
+    if ((SDL_fabsf(dx) < snap_range)) {
        *wx -= dx;
-   } else if ((grid_square_size - dx) < snap_range) {
-       *wx += (grid_square_size - dx);
-   }
+    } else if ((grid_square_size - SDL_fabsf(dx)) < snap_range) {
+    	if (dx > 0) {
+    	    *wx += (grid_square_size - dx);
+    	} else {
+    	    *wx -= (grid_square_size - SDL_fabsf(dx));
+    	}
+    }
 
-   if (dy < snap_range) {
-       *wy -= dy;
-   } else if ((grid_square_size - dy) < snap_range) {
-       *wy += (grid_square_size - dy);
-   }
+    if (SDL_fabsf(dy) < snap_range) {
+        *wy -= dy;
+    } else if ((grid_square_size - SDL_fabsf(dy)) < snap_range) {
+    	if (dy > 0) {
+    	    *wy += (grid_square_size - dy);
+    	} else {
+    	    *wy -= (grid_square_size - SDL_fabsf(dy));
+    	}
+    }
 }
 
 // world to screen coords
@@ -422,7 +437,15 @@ void world_to_screen(Point *p) {
 
 
 // add a world position to the points array
-void add_point_to_world(float wx, float wy) {
+Point *add_point_to_world(float wx, float wy) {
+    LLNode *cur = NULL;
+    // if point already exists return pointer that that instead
+    while (LL_iter(&state.points, &cur)) {
+    	Point *p_cur = cur->item;
+    	if (p_cur->x == wx && p_cur->y == wy) {
+    	    return p_cur;
+    	}
+    }
     Point *p = calloc(1, sizeof(Point));
     *p = (Point){
     	.x = wx,
@@ -431,6 +454,7 @@ void add_point_to_world(float wx, float wy) {
     	.show_dbg_window = false
     };
     LL_push(&state.points, p);
+    return p;
 }
 
 void add_wall_to_world(Point *new_wall_end) {
@@ -443,6 +467,28 @@ void add_wall_to_world(Point *new_wall_end) {
     };
     LL_push(&state.walls, w);
     state.adding_wall.active = false;
+}
+
+EWall *load_wall(Point *start, Point *end, bool is_portal) {
+    // check if wall exists first
+    LLNode *cur = NULL;
+    while (LL_iter(&state.walls, &cur)) {
+	EWall *w_cur = cur->item;
+	if ((w_cur->v1 == start && w_cur->v2 == end) ||
+	    (w_cur->v1 == end && w_cur->v2 == start)) {
+	    return w_cur;
+	}
+    }
+    EWall *w = calloc(1, sizeof(EWall));
+    *w = (EWall){
+	.v1 = start,
+	.v2 = end,
+	.id = wallid_counter++,
+	.is_portal = is_portal,
+	.show_dbg_window = false
+    };
+    LL_push(&state.walls, w);
+    return w;
 }
 
 void remove_point(Point *p) {
@@ -516,7 +562,7 @@ bool get_point_under_mouse(float mx, float my, Point** dest) {
 }
 
 
-// returns wall under mouse within 30 world units (by seeing if the closest point on the line is atleast 5 units away)
+// returns wall under mouse within wall hover range
 bool get_wall_under_mouse(float mx, float my, EWall** dest) {
     mouse_to_world(&mx, &my);
     LLNode *cur = NULL;
@@ -549,7 +595,7 @@ bool get_wall_under_mouse(float mx, float my, EWall** dest) {
     	dx = mx - proj.x;
     	dy = my - proj.y;
     	float distance = dx*dx + dy*dy;
-    	if (distance <= 5*5) {
+    	if (distance <= wall_select_distance*wall_select_distance) {
     	    *dest = w;
     	    return true;
     	}
@@ -609,7 +655,7 @@ bool wall_is_under_mouse(EWall w, float mx, float my) {
 }
 
 
-// find the nearest point to the mouse position within 150 world units, and copy into dest buffer
+// find the nearest point to the mouse position within snap range, and copy into dest buffer
 // (used for snapping to points)
 bool find_nearest_point_in_range(float mx, float my, Point** dest) {
     mouse_to_world(&mx, &my);
@@ -618,7 +664,7 @@ bool find_nearest_point_in_range(float mx, float my, Point** dest) {
     	Point *p = (Point *)cur->item;
     	float dx = mx - p->x;
     	float dy = my - p->y;
-    	if (dx * dx + dy * dy <= (point_radius * point_radius) + 150) {
+    	if (dx * dx + dy * dy <= (point_radius * point_radius) + snap_range) {
     	    *dest = p;
     	    return true;
     	}
@@ -738,6 +784,13 @@ void display_editor_menu() {
 	igEnd();
 	return;
     }
+    igSeparatorText("General");
+    igDragFloat("Zoom Scale", &zoom_scale, 1.5f, 0.1f, FLT_MAX, "%f", 0);
+    igDragFloat("Grid Size", &grid_square_size, 1.0f, 2.0f, 100.0f, "%f", 0);
+    igDragFloat("Point Radius", &point_radius, 0.1f, 0.1f, 10.0f, "%f", 0);
+    igDragFloat("Snap Range", &snap_range, 0.25f, 0.1f, 100.0f, "%f", 0);
+    igDragFloat("Wall Hover Range", &wall_select_distance, 0.25f, 0.1f, 10.0f, "%f", 0);
+    igCheckbox("show demo", &show_demo);
 
     igSeparatorText("Map");
 
@@ -767,7 +820,7 @@ void display_editor_menu() {
     	    igDragFloat("Floor", &sect->floor, 0.5f, -FLT_MAX, +FLT_MAX, "%.1f", 0);
 	    igDragFloat("Ceiling", &sect->ceil, 0.5f, -FLT_MAX, +FLT_MAX, "%.1f", 0);
 	    if (igButton("Delete", size)) {
-	    	remove_sector(cur);
+	    	state.sector_to_delete = cur;
 	    }
 	    if (igTreeNode_Str("walls")) {
 	    	LLNode *w_cur = NULL;
@@ -789,6 +842,18 @@ void display_editor_menu() {
     igEnd();
 }
 
+
+ESector *create_empty_sector() {
+
+    ESector *sect = calloc(1, sizeof(ESector));
+    sect->walls = (LinkedList){NULL, NULL};
+    sect->ceil = 5.0f;
+    sect->floor = 0;
+    sect->idx = sectorid_counter++;
+    sect->num_walls = 0;
+    return sect;
+}
+
 void create_sector() {
 
     float xbound_hi, xbound_lo, ybound_hi, ybound_lo;
@@ -797,8 +862,7 @@ void create_sector() {
     ybound_hi = max(state.sector_select.end.y, state.sector_select.start.y);
     ybound_lo = min(state.sector_select.end.y, state.sector_select.start.y);
 
-    ESector *sect = calloc(1, sizeof(ESector));
-    sect->walls = (LinkedList){NULL, NULL};
+    ESector *sect = create_empty_sector();
 
     LLNode *cur = NULL;
     size_t num_walls = 0;
@@ -816,10 +880,11 @@ void create_sector() {
     	free(sect);
     	return;
     }
-    sect->idx = sectorid_counter++;
     sect->num_walls = num_walls;
     LL_push(&state.sectors, sect);
 }
+
+
 
 void remove_sector(LLNode *node) {
     ESector *sect = node->item;
@@ -844,6 +909,10 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
     if (state.point_to_delete) {
     	remove_point(state.point_to_delete);
     	state.point_to_delete = NULL;
+    }
+    if (state.sector_to_delete) {
+    	remove_sector(state.sector_to_delete);
+    	state.sector_to_delete = NULL;
     }
 
     // draw the pseudo lines/points when creating new ones
@@ -918,7 +987,7 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
     }
 
     // draw player
-    const float view_direction_len = 7.0f;
+    const float view_direction_len = point_radius*3;
     if (state.player.entity.pos.x != FLT_MAX && state.player.entity.pos.y != FLT_MAX) {
 	Point look_direction = {
 	    .x = state.player.entity.pos.x + (view_direction_len * state.player.entity.camera.yawcos),
@@ -946,7 +1015,7 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
 
     display_editor_menu();
 
-    igShowDemoWindow(&open);
+    if (show_demo) igShowDemoWindow(&show_demo);
     igRender();
     ImDrawData *draw_data = igGetDrawData();
     ImGui_ImplSDLRenderer3_RenderDrawData(draw_data, renderer);
@@ -965,7 +1034,163 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result) {
 }
 
 
+
+
+
+void sort_and_order_walls(ESector *sect) {
+    if (sect->num_walls <= 1) return;
+
+    LinkedList ordered = {NULL, NULL};
+    LinkedList *walls = &sect->walls;
+
+    EWall *w_cur = walls->head->item;
+    LL_push(&ordered, w_cur);
+
+    for (int idx = 0; idx < sect->num_walls-1; idx++) {
+    	// find a wall in the sector where one of the points match the v2 of current wall
+    	LLNode *cur = NULL;
+    	bool found = false;
+    	while(LL_iter(walls, &cur)) {
+    	    EWall *w = cur->item;
+
+    	    if (w->id == w_cur->id) continue;
+
+    	    // wall already in correct direction
+    	    if (w->v1->id == w_cur->v2->id) {
+		LL_push(&ordered, w);
+		found = true;
+		w_cur = w;
+		break;
+    	    } else
+    	    // wall is inversed so must be flipped 
+    	    if (w->v2->id == w_cur->v2->id) {
+		Point *v1 = w->v1;
+		w->v1 = w->v2;
+		w->v2 = v1;
+		LL_push(&ordered, w);
+		found = true;
+		w_cur = w;
+		break;
+    	    }
+    	}
+    	if (!found) {
+    	    printf("sector doesnt form closed loop\n");
+    	    return;
+    	}
+
+    }
+
+    // order them clockwise
+    float signed_area = 0;
+    LLNode *cur = NULL;
+    while (LL_iter(&sect->walls, &cur)) {
+    	EWall *w = cur->item;
+    	signed_area += (w->v2->x - w->v1->x) * (w->v2->y + w->v1->y);
+    }
+
+    // if counter-clockwise, reverse wall order and flip each wall
+    cur = NULL;
+    if (signed_area < 0) {
+    	printf("negative\n");
+    	LL_reverse(&sect->walls);
+    	while (LL_iter(&sect->walls, &cur)) {
+    	    EWall *w = cur->item;
+    	    Point *v1 = w->v1;
+    	    w->v1 = w->v2;
+    	    w->v2 = v1;
+    	}
+    }
+
+    sect->walls = ordered;
+}
+
+
 bool load_map() {
+    errno = 0;
+    struct stat st = {0};
+    if (stat(save_dir, &st) == -1) {
+	mkdir(save_dir, 0770);
+    };
+    if (strlen(map_name) == 0) {
+    	printf("map name not defined\n");
+    	return false;
+    }
+    char filename[strlen(save_dir) + strlen(map_name) + 4 + 1];
+    snprintf(filename, sizeof(filename), "%s%s%s", save_dir, map_name, ".txt");
+    printf("%s\n", filename);
+    FILE *fp = fopen(filename, "r");
+    if (!fp) {
+    	printf("no fp\n");
+    	return false;
+    }
+
+
+    char line_buf[256], type[4], *cursor;
+    while (fgets(line_buf, sizeof(line_buf), fp) != NULL) {
+	cursor = line_buf;
+	sscanf(line_buf, "%1s", type);
+	if (line_buf[0] == '\n') {
+	    continue;
+	}
+	switch (type[0]) {
+	    // sector
+	    case 'S': {
+		ESector *sec = create_empty_sector();
+		if (sscanf(line_buf + 1, "%lu%lu%f%f", &sec->idx, &sec->num_walls, &sec->floor, &sec->ceil) != 4) {
+		    SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Incorrect sector layout", map_name);
+		    return false;
+		}
+		// sec->ceil *= MAP_SCALE / 2.0f;
+		// sec->floor *= MAP_SCALE / 2.0f;
+		LL_push(&state.sectors, sec);
+
+		// loop through all the sector's walls
+		while (fgets(line_buf, sizeof(line_buf), fp)) {
+		    if (line_buf[0] == '\n') {
+			break;
+		    }
+		    Point v1, v2;
+		    int is_portal;
+		    if (sscanf(line_buf, "%f%f%f%f%d", 
+			&v2.x, &v2.y,
+			&v1.x, &v1.y,
+			&is_portal)
+		    != 5) {
+			SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Incorrect wall layout", map_name);
+		    	return false;
+		    }
+		    Point *p1 = add_point_to_world(v1.x, v1.y);
+		    Point *p2 = add_point_to_world(v2.x, v2.y);
+		    EWall *w = load_wall(p1, p2, is_portal != -1);
+		    printf("added point p1 %d x:%f y:%f\n", p1->id, p1->x, p1->y);
+		    printf("added point p2 %d x:%f y:%f\n", p2->id, p2->x, p2->y);
+		    printf("added wall %d v1 x:%f y:%f  v2 x:%f y:%f\n", w->id, w->v1->x, w->v1->y, w->v2->x, w->v2->y);
+		    LL_push(&sec->walls, w);
+		}
+		break;
+	    }
+	    
+	    case 'P': {
+		if (sscanf(line_buf + 1, "%f%f%f%f%f",
+		    &state.player.entity.pos.x, 
+		    &state.player.entity.pos.y,
+		    &state.player.entity.pos.z,
+		    &state.player.entity.camera.pitch,
+		    &state.player.entity.camera.yaw
+		) != 5) {
+		    SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Incorrect player layout", map_name);
+		    return false;
+		}
+
+		state.player.entity.camera.yawsin = SDL_sinf(state.player.entity.camera.yaw);
+		state.player.entity.camera.yawcos = SDL_cosf(state.player.entity.camera.yaw);
+	    }
+	
+	}
+    }
+    fclose(fp);
+
+    return true;
 
 }
 
@@ -976,6 +1201,7 @@ bool save_map() {
 	mkdir(save_dir, 0770);
     }
     if (strlen(map_name) == 0) {
+    	printf("map name not defined\n");
     	return false;
     }
 
@@ -984,9 +1210,87 @@ bool save_map() {
     printf("%s\n", filename);
     FILE *fp = fopen(filename, "w");
     if (!fp) {
+    	printf("no fp\n");
     	return false;
+    }
+    size_t num_sectors = 0;
+
+    // get num headers to write init header, and reset the wall index so they are contiguous (required by map format)
+    LLNode *cur = NULL;
+    while (LL_iter(&state.sectors, &cur)) {
+    	ESector *sect = cur->item;
+    	sect->idx = num_sectors++;
+    }
+
+    if (num_sectors == 0) { 
+    	printf("no sectors\n");
+	fclose(fp);
+    	return false;
+    }
+
+    // make sure player exists
+    if (state.player.entity.pos.x == FLT_MAX || state.player.entity.pos.y == FLT_MAX){
+    	printf("no player\n");
+    	fclose(fp);
+	return false;
+    }
+
+    fprintf(fp, "I %lu\n", num_sectors);
+
+    // write player values
+    fprintf(fp, "P %.3f %.3f %.3f %.3f %.3f %lu\n",
+    	state.player.entity.pos.x,
+    	state.player.entity.pos.y,
+    	state.player.entity.pos.z,
+    	state.player.entity.camera.pitch,
+    	state.player.entity.camera.yaw,
+    	state.player.entity.current_sector
+    );
+
+    // write each sector (this seems convoluted, maybe i should store extra sector info for portals during editing?)
+    cur = NULL;
+    while (LL_iter(&state.sectors, &cur)) {
+    	ESector *sect = cur->item;
+	fprintf(fp, "S %lu %lu %.3f %.3f\n", sect->idx, sect->num_walls, sect->floor, sect->ceil);
+	sort_and_order_walls(sect);
+	// write each wall in sector
+	LLNode *w_cur = NULL;
+	while(LL_iter(&sect->walls, &w_cur)) {
+	    EWall *w = w_cur->item;
+	    // check if wall is a portal, and find the connecting sector which also has this wall included
+	    int portal_sector = -1;
+	    if (w->is_portal) {
+		LLNode *s_cur = NULL;
+		while (LL_iter(&state.sectors, &s_cur)) {
+		    ESector *sect_inner = s_cur->item;
+		    LinkedList walls = sect_inner->walls;
+		    LLNode *sw_cur = NULL;
+		    while (LL_iter(&walls, &sw_cur)) {
+		    	if (sw_cur->item == w && sect_inner->idx != sect->idx) {
+		    	    portal_sector = sect_inner->idx;
+		    	    break;
+		    	}
+		    }
+		    if (portal_sector != -1) break;
+		}
+	    }
+
+	    fprintf(fp, "%.3f %.3f %.3f %.3f %d\n", 
+	    	w->v1->x,
+	    	w->v1->y,
+	    	w->v2->x,
+	    	w->v2->y,
+	    	portal_sector
+	    );
+
+	}
+
+	fprintf(fp, "\n");
     }
 
 
 
+    fclose(fp);
+    return true;
 }
+

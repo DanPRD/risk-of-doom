@@ -37,7 +37,7 @@ void snap_world_pos(float *wx, float *wy);
 
 void world_to_screen(Point *p);
 
-void add_point_to_world(float wx, float wy);
+Point *add_point_to_world(float wx, float wy);
 
 void add_wall_to_world(Point *new_wall_end);
 

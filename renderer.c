@@ -158,11 +158,11 @@ void move_player(float dx, float dy) {
 		player.current_sector = wall->portal;
 	    } else {
 	    	// vector projection (sliding along wall)
-	    	float wdx = wall->v2.x - wall->v1.x, wdy = wall->v2.y - wall->v1.y;
-	    	float dp = dx*wdx + dy*wdy;
-	    	float sq = wdx*wdx + wdy*wdy;
-	    	dx = wdx * dp / sq;
-	    	dy = wdy * dp / sq;
+	    	// float wdx = wall->v2.x - wall->v1.x, wdy = wall->v2.y - wall->v1.y;
+	    	// float dp = dx*wdx + dy*wdy;
+	    	// float sq = wdx*wdx + wdy*wdy;
+	    	// dx = wdx * dp / sq;
+	    	// dy = wdy * dp / sq;
 	    }
 	}
     }
@@ -485,8 +485,6 @@ void load_map(char *file_path) {
 		    SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Incorrect sector layout", file_path);
 		    exit(1);
 		}
-		sec->ceil *= MAP_SCALE / 2.0f;
-		sec->floor *= MAP_SCALE / 2.0f;
 		sec->walls = malloc(sec->num_walls*sizeof(Wall));
 		size_t cur_wall = 0;
 
@@ -504,10 +502,6 @@ void load_map(char *file_path) {
 			SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Incorrect wall layout", file_path);
 			exit(1);
 		    }
-		    wall->v1.x *= MAP_SCALE;
-		    wall->v1.y *= MAP_SCALE;
-		    wall->v2.x *= MAP_SCALE;
-		    wall->v2.y *= MAP_SCALE;
 		    cur_wall += 1;
 		}
 		num_sectors += 1;
@@ -519,9 +513,6 @@ void load_map(char *file_path) {
 		    SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Incorrect player layout", file_path);
 		    exit(1);
 		}
-		player.pos.x *= MAP_SCALE;
-		player.pos.y *= MAP_SCALE;
-		player.pos.z *= MAP_SCALE / 2.0f;
 		lerp_player.pos = player.pos;
 		player.prev_pos = player.pos;
 		lerp_player.camera = player.camera;
@@ -661,7 +652,7 @@ void generate_sky() {
 }
 
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
-    load_map("MAP.txt");
+    load_map("maps/test8.txt");
     window = SDL_CreateWindow("Meow", S_WIDTH, S_HEIGHT, 0);
     renderer = SDL_CreateRenderer(window, NULL);
     texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING, T_WIDTH, T_HEIGHT);
