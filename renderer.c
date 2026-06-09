@@ -1,3 +1,4 @@
+#include <SDL3/SDL_log.h>
 #include <errno.h>
 #include <stdlib.h>
 #define SDL_MAIN_USE_CALLBACKS 1
@@ -9,7 +10,7 @@
 #include "entities.h"
 #include "maths.h"
 
-#define VERBOSE_LOGS 0
+int VERBOSE_LOGS = 1;
 
 // texture size
 #define T_WIDTH 640
@@ -21,7 +22,7 @@
 
 // fixed timestep for physics/world objects
 #define TICK_RATE 128.0
-#define DT 1.0 / TICK_RATE // delta time
+#define DT 1.0 / TICK_RATE // delta timerenderer
 
 // rendering colours
 #define WALL_COL 0xEE1144FF
@@ -64,6 +65,7 @@ Player player;
 Player lerp_player; // used for rendering independant of tick rate
 Sector *sectors = NULL;
 size_t total_sectors;
+Sector always_render = {0};
 const bool * keyboard = NULL;
 
 
@@ -248,11 +250,11 @@ void update_game() {
     }
 
     if (keyboard[SDL_SCANCODE_SPACE]) {
-	player.pos.z += 0.1f * DT;
+	player.pos.z += 1.0f * DT;
     }
 
     if (keyboard[SDL_SCANCODE_LSHIFT]) {
-    	player.pos.z -= 0.1f * DT;
+    	player.pos.z -= 1.0f * DT;
     }
 
     player.camera.prev_yawsin = player.camera.yawsin;
@@ -290,14 +292,21 @@ Vec2 world_to_camera(Vec2 v) {
     };
 }
 
-
+static int count = 0;
 void render_sectors() {
+    count += 1;
+    if (count % 50 == 0) {
+	SDL_SetLogPriorities(SDL_LOG_PRIORITY_DEBUG);
+	printf("player x: %f y: %f\n", player.pos.x, player.pos.y);
+    } else {
+    	SDL_SetLogPriorities(SDL_LOG_PRIORITY_ERROR);
+    }
     for (int i = 0; i < T_WIDTH * T_HEIGHT; i++) {
         pixels[i] = 0x00ddddff;
     }
 
-    debug_print_player(&player);
-    debug_print_player(&lerp_player);
+    //debug_print_player(&player);
+    //debug_print_player(&lerp_player);
 
     SectorStack stack = {
 	.items = {},
@@ -328,20 +337,41 @@ void render_sectors() {
 	SectorStackItem item = stack.items[stack.top];
 	Sector *sect = &sectors[item.sector_idx];
 	stack.top--;
-	if (rendered_sectors[sect->idx] == 1) {
+
+
+	// add any child sectors first so they are rendered last, and no overlapping
+	if (sect->inner_sector != -1) {
+	    stack.items[++stack.top] = (SectorStackItem){
+		.sector_idx = sect->inner_sector,
+		.startx = item.startx,
+		.endx = item.endx
+	    };
+	}
+
+	// reset y bounds so they arent clipped by portals
+	if (sect->is_inner) {
+    	    for (int i = 0; i < T_WIDTH; i++) {
+    	    	ytop[i]    = 0;
+    	    	ybottom[i] = T_HEIGHT;
+    	    }
+	}
+
+
+	if (rendered_sectors[sect->idx] == 3) {
 	    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "\n\n\nskipped sector %lu\n", sect->idx);
 	    continue;
 	}
 
-	SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "\nRendering Sector %lu\n", sect->idx);
-	rendered_sectors[sect->idx] = 1;
+
+	rendered_sectors[sect->idx] += 1;
 
 	for (int wall = 0; wall < sect->num_walls; wall++) {
-	    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "\nWALL %d\n", wall);
+	    bool cull_wall = 0;
+	    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "WALL %d\n", wall);
 	    Vec2 w1 = world_to_camera(sect->walls[wall].v1);
 	    Vec2 w2 = world_to_camera(sect->walls[wall].v2);
 	    int portal_sector = sect->walls[wall].portal;
-	    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "w1: %f %f  w2: %f %f\n", w1.x, w1.y, w2.x, w2.y);
+	    //SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "w1: %f %f  w2: %f %f\n", w1.x, w1.y, w2.x, w2.y);
 
 	    // walls are behind camera
 	    if (w1.y < 0 && w2.y < 0) {
@@ -396,10 +426,10 @@ void render_sectors() {
 		float shade = clamp(200.0f - depth * 4.0f, 30.0f, 230.0f);
 
 		// ceiling
-		vline(x, ytop[x], y_ceil, shade_colour(0x000440ff, shade));
+		if (!sect->is_inner) vline(x, ytop[x], y_ceil, shade_colour(0x000440ff, shade));
 
 		// floor
-		vline(x, y_floor, ybottom[x], FLOOR_COL);
+		 if (!sect->is_inner) vline(x, y_floor, ybottom[x], FLOOR_COL);
 
 		// wall
 
@@ -411,7 +441,7 @@ void render_sectors() {
 		    int portal_floor = clamp(pfloor, ytop[x], ybottom[x]);
 
 		    if (x == T_WIDTH/2) {
-		    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "y_ceil=%d y_floor=%d ny_ceil=%d ny_floor=%d cny_ceil=%d cny_floor=%d\n", y_ceil, y_floor, pceil, pfloor, portal_ceil, portal_floor);
+		    //SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "y_ceil=%d y_floor=%d ny_ceil=%d ny_floor=%d cny_ceil=%d cny_floor=%d\n", y_ceil, y_floor, pceil, pfloor, portal_ceil, portal_floor);
 		    }
 
 		    vline(x, y_ceil, portal_ceil, shade_colour(0x006600ff, shade));
@@ -421,12 +451,13 @@ void render_sectors() {
 		    ybottom[x] = clamp(min(y_floor, portal_floor), 0, ybottom[x]);
 
 		} else {
-		    vline(x, y_ceil, y_floor, shade_colour(WALL_COL, shade));
+		    int col = sect->is_inner ? 0xAA00AAFF : WALL_COL;
+		    vline(x, y_ceil, y_floor, shade_colour(col, shade));
 		}
 		
 	    }
 	
-	    if (portal_sector >= 0 && stack.top < (SECT_MAX_QUEUE-1) && rendered_sectors[portal_sector] == 0) {
+	    if (portal_sector >= 0 && stack.top < (SECT_MAX_QUEUE-1)) {
 		SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "added sector: %d\n, startx:%d, endx:%d", sect->walls[wall].portal, x_start, x_end);
 		    stack.items[++stack.top] = (SectorStackItem){
 		    .sector_idx = sect->walls[wall].portal,
@@ -434,8 +465,11 @@ void render_sectors() {
 		    .endx = x_end
 		};
 	    }
+	}
 
-	}	
+
+
+
 
 
     }
@@ -450,6 +484,8 @@ void load_map(char *file_path) {
 	SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Failed to open %s: %s", file_path, strerror(errno));
 	exit(1);
     }
+
+    bool is_inner = false;
 
     char line_buf[256], type[4], *cursor;
     size_t num_sectors = 0;
@@ -475,18 +511,21 @@ void load_map(char *file_path) {
 	    }
 	    
 	    // sector
+	    case 'C':
+	    	is_inner = true;
 	    case 'S': {
 		if (sectors == NULL) {
 		    SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Initialiser header not present", file_path);
 		    exit(1);
 		}
 		Sector *sec = &sectors[num_sectors];
-		if (sscanf(line_buf + 1, "%lu%lu%f%f", &sec->idx, &sec->num_walls, &sec->floor, &sec->ceil) != 4) {
+		if (sscanf(line_buf + 1, "%lu%lu%d%f%f", &sec->idx, &sec->num_walls, &sec->inner_sector, &sec->floor, &sec->ceil) != 5) {
 		    SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Incorrect sector layout", file_path);
 		    exit(1);
 		}
 		sec->walls = malloc(sec->num_walls*sizeof(Wall));
 		size_t cur_wall = 0;
+		sec->is_inner = is_inner;
 
 		// loop through all the sector's walls
 		while (fgets(line_buf, sizeof(line_buf), fp)) {
@@ -495,8 +534,8 @@ void load_map(char *file_path) {
 		    }
 		    Wall *wall = &sec->walls[cur_wall];
 		    if (sscanf(line_buf, "%f%f%f%f%d", 
-			&wall->v2.x, &wall->v2.y,   // swapped
-			&wall->v1.x, &wall->v1.y,   // swapped
+			&wall->v1.x, &wall->v1.y,
+			&wall->v2.x, &wall->v2.y,
 			&wall->portal)  
 		    != 5) {
 			SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Incorrect wall layout", file_path);
@@ -505,6 +544,7 @@ void load_map(char *file_path) {
 		    cur_wall += 1;
 		}
 		num_sectors += 1;
+		is_inner = false;
 		break;
 	    }
 	    
@@ -652,7 +692,7 @@ void generate_sky() {
 }
 
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
-    load_map("maps/test8.txt");
+    load_map("maps/test20.txt");
     window = SDL_CreateWindow("Meow", S_WIDTH, S_HEIGHT, 0);
     renderer = SDL_CreateRenderer(window, NULL);
     texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING, T_WIDTH, T_HEIGHT);

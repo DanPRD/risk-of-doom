@@ -1,5 +1,6 @@
 #include <SDL3/SDL_init.h>
 #include <errno.h>
+#include <limits.h>
 #include <string.h>
 #include <unistd.h>
 #define SDL_MAIN_USE_CALLBACKS 1
@@ -358,22 +359,24 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
     }
 
     if (event->type == SDL_EVENT_MOUSE_MOTION) {
+	mouse_to_world(&mx, &my);
+        if (state.flags.snapping_enabled) snap_world_pos(&mx, &my);
     	float dx = event->motion.xrel;
         float dy = event->motion.yrel;
     	if (state.flags.move_key_down) {
             screen_anchor.x += dx;
             screen_anchor.y += dy;
         } else if (state.moving_entity.point != NULL && state.moving_entity.active) {
-            state.moving_entity.point->x += dx/zoom_scale;
-            state.moving_entity.point->y += dy/zoom_scale;
+            state.moving_entity.point->x = mx;
+            state.moving_entity.point->y = my;
         } else if (state.moving_entity.wall != NULL && state.moving_entity.active) {
             state.moving_entity.wall->v1->x += dx/zoom_scale;
             state.moving_entity.wall->v1->y += dy/zoom_scale;
             state.moving_entity.wall->v2->x += dx/zoom_scale;
             state.moving_entity.wall->v2->y += dy/zoom_scale;
         } else if (state.player.moving && state.moving_entity.active) {
-            state.player.entity.pos.x += dx/zoom_scale;
-            state.player.entity.pos.y += dy/zoom_scale;
+            state.player.entity.pos.x = mx;
+            state.player.entity.pos.y = my;
         }
     }
 
@@ -728,17 +731,39 @@ void display_wall_dbg(LLNode *w_node) {
     	wall->v1->y += dy;
     	wall->v2->y += dy;
     }
-
+    ImVec2_c size = {0, 0};
     igSeparatorText("Points");
+    if (igButton("Align X##v1", size)) {
+    	if (wall->v1->y != wall->v2->y) {
+	    wall->v2->x = wall->v1->x;
+    	}
+    }
+    igSameLine(0, 5.0f);
+    if (igButton("Align Y##v1", size)) {
+    	if (wall->v1->x != wall->v2->x) {
+	    wall->v2->y = wall->v1->y;
+    	}
+    }
+    igSameLine(0, 5.0f);
     igDragFloat2("v1", (float *)wall->v1, 0.5f, -FLT_MAX, FLT_MAX, "%.1f", 0);
+    if (igButton("Align X##v2", size)) {
+    	if (wall->v1->y != wall->v2->y) {
+	    wall->v1->x = wall->v2->x;
+    	}
+    }
+    igSameLine(0, 5.0f);
+    if (igButton("Align Y##v2", size)) {
+    	if (wall->v1->x != wall->v2->x) {
+	    wall->v1->y = wall->v2->y;
+    	}
+    }
+    igSameLine(0, 5.0f);
     igDragFloat2("v2", (float *)wall->v2, 0.5f, -FLT_MAX, FLT_MAX, "%.1f", 0);
 
-    igSeparatorText("Heights");
     igSeparatorText("Flags");
     igCheckbox("Portal", &wall->is_portal);
 
     igSeparatorText("Options");
-    ImVec2_c size = {0, 0};
     if (igButton("Delete", size)) {
 	remove_wall(wall);
     }
@@ -806,6 +831,10 @@ void display_editor_menu() {
 
     	}
     }
+    igSameLine(0, 5.0f);
+    if (igButton("reset", size)) {
+    	reset_map();
+    }
 
 
     igSeparatorText("Sectors");
@@ -822,6 +851,9 @@ void display_editor_menu() {
 	    if (igButton("Delete", size)) {
 	    	state.sector_to_delete = cur;
 	    }
+	    igSameLine(0, 5.0f);
+	    igCheckbox("inner", &sect->is_inner);
+	    igDragInt("Child Sector", &sect->child_sector, 1, -1, INT_MAX, "%d", 0);
 	    if (igTreeNode_Str("walls")) {
 	    	LLNode *w_cur = NULL;
 	    	while (LL_iter(&sect->walls, &w_cur)) {
@@ -851,6 +883,7 @@ ESector *create_empty_sector() {
     sect->floor = 0;
     sect->idx = sectorid_counter++;
     sect->num_walls = 0;
+    sect->child_sector = -1;
     return sect;
 }
 
@@ -891,7 +924,6 @@ void remove_sector(LLNode *node) {
     if (state.editing_sector == sect->idx) state.editing_sector = -1;
     LL_purge(&sect->walls);
     LL_remove(&state.sectors, node);
-
 }
 
 
@@ -1088,11 +1120,10 @@ void sort_and_order_walls(ESector *sect) {
     	signed_area += (w->v2->x - w->v1->x) * (w->v2->y + w->v1->y);
     }
 
-    // if counter-clockwise, reverse wall order and flip each wall
+    // flip point order depending on if sector is inner or not
     cur = NULL;
-    if (signed_area < 0) {
-    	printf("negative\n");
-    	LL_reverse(&sect->walls);
+    if (((signed_area > 0) && (!sect->is_inner)) || ((signed_area <= 0) && (sect->is_inner))) {
+    	printf("flipping: area:%f, is_inner:%d\n", signed_area, sect->is_inner);
     	while (LL_iter(&sect->walls, &cur)) {
     	    EWall *w = cur->item;
     	    Point *v1 = w->v1;
@@ -1104,8 +1135,36 @@ void sort_and_order_walls(ESector *sect) {
     sect->walls = ordered;
 }
 
+void reset_map() {
+    LLNode *cur = state.sectors.head;
+    // remove all sectors
+    while (cur != NULL) {
+    	LLNode *next = cur->next;
+    	ESector *sect = cur->item;
+	LL_purge(&sect->walls);
+    	free(cur);
+    	cur = next;
+    	state.sectors = (LinkedList){NULL, NULL};
+    }
+
+    // remove all walls
+    LL_purge(&state.walls);
+
+    // remove all points
+    LL_purge(&state.points);
+
+    // reset player
+    state.player.entity.pos.x = FLT_MAX;
+    state.player.entity.pos.y = FLT_MAX;
+
+    sectorid_counter = 0;
+    wallid_counter = 0;
+    pointid_counter = 0;
+
+};
 
 bool load_map() {
+    reset_map();
     errno = 0;
     struct stat st = {0};
     if (stat(save_dir, &st) == -1) {
@@ -1117,13 +1176,13 @@ bool load_map() {
     }
     char filename[strlen(save_dir) + strlen(map_name) + 4 + 1];
     snprintf(filename, sizeof(filename), "%s%s%s", save_dir, map_name, ".txt");
-    printf("%s\n", filename);
     FILE *fp = fopen(filename, "r");
     if (!fp) {
     	printf("no fp\n");
     	return false;
     }
 
+    bool is_child = false;
 
     char line_buf[256], type[4], *cursor;
     while (fgets(line_buf, sizeof(line_buf), fp) != NULL) {
@@ -1134,9 +1193,12 @@ bool load_map() {
 	}
 	switch (type[0]) {
 	    // sector
+	    case 'C':
+	    	is_child = true;
 	    case 'S': {
 		ESector *sec = create_empty_sector();
-		if (sscanf(line_buf + 1, "%lu%lu%f%f", &sec->idx, &sec->num_walls, &sec->floor, &sec->ceil) != 4) {
+		if (is_child) sec->is_inner = true;
+		if (sscanf(line_buf + 1, "%lu%lu%d%f%f", &sec->idx, &sec->num_walls, &sec->child_sector, &sec->floor, &sec->ceil) != 5) {
 		    SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Incorrect sector layout", map_name);
 		    return false;
 		}
@@ -1167,6 +1229,7 @@ bool load_map() {
 		    printf("added wall %d v1 x:%f y:%f  v2 x:%f y:%f\n", w->id, w->v1->x, w->v1->y, w->v2->x, w->v2->y);
 		    LL_push(&sec->walls, w);
 		}
+		is_child = false;
 		break;
 	    }
 	    
@@ -1207,7 +1270,6 @@ bool save_map() {
 
     char filename[strlen(save_dir) + strlen(map_name) + 4 + 1];
     snprintf(filename, sizeof(filename), "%s%s%s", save_dir, map_name, ".txt");
-    printf("%s\n", filename);
     FILE *fp = fopen(filename, "w");
     if (!fp) {
     	printf("no fp\n");
@@ -1251,7 +1313,8 @@ bool save_map() {
     cur = NULL;
     while (LL_iter(&state.sectors, &cur)) {
     	ESector *sect = cur->item;
-	fprintf(fp, "S %lu %lu %.3f %.3f\n", sect->idx, sect->num_walls, sect->floor, sect->ceil);
+    	char sect_char = (sect->is_inner ? 'C' : 'S');
+	fprintf(fp, "%c %lu %lu %d %.3f %.3f\n", sect_char, sect->idx, sect->num_walls, sect->child_sector, sect->floor, sect->ceil);
 	sort_and_order_walls(sect);
 	// write each wall in sector
 	LLNode *w_cur = NULL;

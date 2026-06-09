@@ -29,6 +29,8 @@ typedef struct ESector {
     size_t idx, num_walls;
     float floor, ceil;
     LinkedList walls;
+    bool is_inner;
+    int child_sector;
 } ESector;
 
 void mouse_to_world(float *mx, float *my);
@@ -67,3 +69,4 @@ bool load_map();
 
 bool save_map();
 
+void reset_map();

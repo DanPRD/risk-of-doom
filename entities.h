@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 
 #define SECT_MAX_QUEUE 32
@@ -31,8 +32,10 @@ typedef struct Wall {
 
 typedef struct Sector {
     size_t idx, num_walls;
+    int inner_sector;
     float floor, ceil;
     Wall *walls;
+    bool is_inner;
 } Sector;
 
 typedef struct SectorStackItem {

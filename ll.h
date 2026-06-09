@@ -60,6 +60,8 @@ void LL_purge(LinkedList *l) {
     	free(cur);
     	cur = next;
     }
+    l->head = NULL;
+    l->tail = NULL;
 }
 
 bool LL_iter(LinkedList *l, LLNode **current) {
@@ -73,8 +75,4 @@ bool LL_iter(LinkedList *l, LLNode **current) {
     	return true;
     }
     return false;
-}
-
-void LL_reverse(LinkedList *l) {
-
 }
