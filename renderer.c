@@ -1,4 +1,6 @@
 #include <SDL3/SDL_log.h>
+#include <SDL3/SDL_pixels.h>
+#include <SDL3/SDL_surface.h>
 #include <errno.h>
 #include <stdlib.h>
 #define SDL_MAIN_USE_CALLBACKS 1
@@ -13,8 +15,8 @@
 int VERBOSE_LOGS = 1;
 
 // texture size
-#define T_WIDTH 640
-#define T_HEIGHT 360
+#define T_WIDTH 896
+#define T_HEIGHT 504
 
 // screen size
 #define S_WIDTH 1920
@@ -67,6 +69,7 @@ Sector *sectors = NULL;
 size_t total_sectors;
 Sector always_render = {0};
 const bool * keyboard = NULL;
+Texture text = {256, 256, NULL};
 
 
 void debug_print_player(const Player *p) {
@@ -271,6 +274,15 @@ void vline(int x, int y_ceil, int y_floor, int colour) {
     }
 }
 
+void texline(int x, int y_ceil, int y_floor, SDL_Surface *surface, int xtex, float ytex, float ystep) {
+    for (int y=y_ceil; y < y_floor; y++) {
+    	Uint32 *tex_pixels = surface->pixels;
+
+	pixels[x + y*T_WIDTH] = tex_pixels[xtex + (int)ytex*256];
+	ytex = clamp(ytex + ystep, 0.0f, 255.0f);
+    }
+}
+
 
 static inline int yaw_to_x(float angle)
 {
@@ -295,15 +307,13 @@ Vec2 world_to_camera(Vec2 v) {
 static int count = 0;
 void render_sectors() {
     count += 1;
-    if (count % 50 == 0) {
+    if (count % 50 == 0 && VERBOSE_LOGS) {
 	SDL_SetLogPriorities(SDL_LOG_PRIORITY_DEBUG);
 	printf("player x: %f y: %f\n", player.pos.x, player.pos.y);
     } else {
     	SDL_SetLogPriorities(SDL_LOG_PRIORITY_ERROR);
     }
-    for (int i = 0; i < T_WIDTH * T_HEIGHT; i++) {
-        pixels[i] = 0x00ddddff;
-    }
+
 
     //debug_print_player(&player);
     //debug_print_player(&lerp_player);
@@ -366,20 +376,22 @@ void render_sectors() {
 	rendered_sectors[sect->idx] += 1;
 
 	for (int wall = 0; wall < sect->num_walls; wall++) {
-	    bool cull_wall = 0;
+
 	    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "WALL %d\n", wall);
 	    Vec2 w1 = world_to_camera(sect->walls[wall].v1);
 	    Vec2 w2 = world_to_camera(sect->walls[wall].v2);
 	    int portal_sector = sect->walls[wall].portal;
 	    //SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "w1: %f %f  w2: %f %f\n", w1.x, w1.y, w2.x, w2.y);
 
+
+
 	    // walls are behind camera
-	    if (w1.y < 0 && w2.y < 0) {
+	    if (w1.y < near_y && w2.y < near_y) {
 		SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "wall %d culled: behind camera\n", wall);
 		continue;
 	    }
 
-	    if (w1.y <= 0 || w2.y <= 0) {
+	    if (w1.y <= near_y || w2.y <= near_y) {
 		// approximate point where the wall meets the screen edge
 		float cam_isec = (near_y - w1.y) / (w2.y - w1.y);
 		if (w1.y <= near_y) {
@@ -390,11 +402,13 @@ void render_sectors() {
 	    }
 
 	    // perspective transformation
-	    float xscale1 = (int)(T_WIDTH / 2.0f - (w1.x / w1.y) * plane);
-	    float xscale2 = (int)(T_WIDTH / 2.0f - (w2.x / w2.y) * plane);
+	    float xscale1 = T_WIDTH / 2.0f - (w1.x / w1.y) * plane;
+	    float xscale2 = T_WIDTH / 2.0f - (w2.x / w2.y) * plane;
 
 	    int x_start = (int)max(xscale1, item.startx);
 	    int x_end = (int)min(xscale2, item.endx);
+
+
 
 	    if ((xscale1 >= xscale2) || (xscale2 < 0 || xscale1 >= T_WIDTH)) {
 		SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "wall %d culled: xscale1=%.0f xscale2=%.0f\n", wall, xscale1, xscale2);
@@ -417,11 +431,11 @@ void render_sectors() {
 		float depth = 1.0f / (z_w1 + t * (z_w2 - z_w1));
 		float yscale = plane / depth;
 
-		int y_ceil = (int)(T_HEIGHT / 2.0f - (sect->ceil - lerp_player.pos.z) * yscale + lerp_player.camera.pitch);
-		int y_floor = (int)(T_HEIGHT / 2.0f - (sect->floor - lerp_player.pos.z) * yscale + lerp_player.camera.pitch);
+		int cy_ceil = (int)(T_HEIGHT / 2.0f - (sect->ceil - lerp_player.pos.z) * yscale + lerp_player.camera.pitch);
+		int cy_floor = (int)(T_HEIGHT / 2.0f - (sect->floor - lerp_player.pos.z) * yscale + lerp_player.camera.pitch);
 		
-		y_ceil = clamp(y_ceil, ytop[x], ybottom[x]);
-		y_floor = clamp(y_floor, ytop[x], ybottom[x]);
+		int y_ceil = clamp(cy_ceil, ytop[x], ybottom[x]);
+		int y_floor = clamp(cy_floor, ytop[x], ybottom[x]);
 
 		float shade = clamp(200.0f - depth * 4.0f, 30.0f, 230.0f);
 
@@ -453,8 +467,20 @@ void render_sectors() {
 		} else {
 		    int col = sect->is_inner ? 0xAA00AAFF : WALL_COL;
 		    vline(x, y_ceil, y_floor, shade_colour(col, shade));
+    	     	     //    	    float u1 = 0.0f;
+    	     	     //    	    float u2 = (float)(text.width - 1);
+    	     	     //    	    float invz = z_w1 + t * (z_w2 - z_w1);
+    	     	     //    	    float u_over_z =
+    	     	     //    	    	u1 * z_w1 +
+    	     	     //    	    	t * (u2 * z_w2 - u1 * z_w1);
+    	     	     //    	    float u = u_over_z / invz;
+    	     	     //    	    int xtex = (int)u;
+		    // printf("xtex: %d\n", xtex);
+		    // float tex_ystep = (float)text.height / (float)(cy_floor - cy_ceil);
+		    // int ytex = cy_ceil < 0 ? -cy_ceil*tex_ystep : 0;
+		    // texline(x, y_ceil, y_floor, text.surface, clamp(xtex, 0, 255), ytex, tex_ystep);
 		}
-		
+	
 	    }
 	
 	    if (portal_sector >= 0 && stack.top < (SECT_MAX_QUEUE-1)) {
@@ -621,6 +647,10 @@ void render_game() {
     lerp_player.pos = lerp_pos;
     lerp_player.camera = lerp_cam;
 
+    for (int i = 0; i < T_WIDTH * T_HEIGHT; i++) {
+        pixels[i] = 0x00dddd00;
+    }
+
     render_sky();
     render_sectors();
     SDL_LockTexture(texture, NULL, &tex_pixels, &pitch);
@@ -701,6 +731,8 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     keyboard = SDL_GetKeyboardState(NULL);
     SDL_SetWindowRelativeMouseMode(window, true);
     generate_sky();
+    SDL_Surface *tex_surface = SDL_LoadSurface("resources/256x256/Tile/Tile_16-256x256.png");
+    text.surface = SDL_ConvertSurface(tex_surface, SDL_PIXELFORMAT_RGBA8888);
 
     if (VERBOSE_LOGS == 1) {
 	SDL_SetLogPriorities(SDL_LOG_PRIORITY_DEBUG);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <SDL3/SDL_surface.h>
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -36,6 +37,7 @@ typedef struct Sector {
     float floor, ceil;
     Wall *walls;
     bool is_inner;
+    char texture[64];
 } Sector;
 
 typedef struct SectorStackItem {
@@ -47,3 +49,8 @@ typedef struct SectorStack {
     SectorStackItem items[SECT_MAX_QUEUE];
     int top;
 } SectorStack;
+
+typedef struct Texture {
+    int width, height;
+    SDL_Surface *surface;
+} Texture;
