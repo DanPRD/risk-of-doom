@@ -1122,7 +1122,7 @@ void sort_and_order_walls(ESector *sect) {
 
     // flip point order depending on if sector is inner or not
     cur = NULL;
-    if (((signed_area > 0) && (!sect->is_inner)) || ((signed_area <= 0) && (sect->is_inner))) {
+    if (((signed_area > 0) && (sect->is_inner)) || ((signed_area <= 0) && (!sect->is_inner))) {
     	printf("flipping: area:%f, is_inner:%d\n", signed_area, sect->is_inner);
     	while (LL_iter(&sect->walls, &cur)) {
     	    EWall *w = cur->item;
