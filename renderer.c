@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <math.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -14,8 +15,9 @@
 #include "renderer.h"
 #include "entities.h"
 #include "maths.h"
+#include "hash.h"
 
-int VERBOSE_LOGS = 1;
+int VERBOSE_LOGS = 0;
 
 // texture size
 #define T_WIDTH 1280
@@ -49,6 +51,8 @@ Uint32 pixels[T_WIDTH * T_HEIGHT];
 #define MAP_SCALE 5.0f
 #define NEARZ 0.0001f
 #define FARZ 128.0f
+const char RESOURCES_DIR[] = "./resources/";
+const char NO_TEXTURE[] =    "missing.png";
 
 // sky texture & size
 SDL_Texture *sky_tex = NULL;
@@ -75,7 +79,7 @@ Sector *sectors = NULL;
 size_t total_sectors;
 Sector always_render = {0};
 const bool * keyboard = NULL;
-Texture text = {0, 0, NULL};
+HashMap textures = {0};
 
 
 void debug_print_player(const Player *p) {
@@ -531,6 +535,8 @@ void render_sectors() {
     	    nycd = nyc1 - nyc0;
 
 
+	    Texture *text = NULL;
+	    HM_get(&textures, w.texture, (void **)&text);
             for (int x = startx; x <= endx; x++) {
             	float shade = x == startx || x == endx ? 192 : (255 - wallshade);
 
@@ -588,10 +594,10 @@ void render_sectors() {
             	    	    (c2.y - w1.y)*(c2.y - w1.y));
 
     	    	    float u1 =
-    	    	    	(clip1_len / wall_len) * (text.width - 1);
+    	    	    	(clip1_len / wall_len) * (text->width - 1);
 
     	    	    float u2 =
-    	    	    	(clip2_len / wall_len) * (text.width - 1);
+    	    	    	(clip2_len / wall_len) * (text->width - 1);
     	    	    float invz =
     	    	    	(1.0f / z1) +
     	    	    	xp * ((1.0f / z2) - (1.0f / z1));
@@ -605,12 +611,12 @@ void render_sectors() {
 
     	    	    float u = u_over_z / invz;
 
-    	    	    int xtex = clamp((int)u, 0, text.width - 1);
+    	    	    int xtex = clamp((int)u, 0, text->width - 1);
 
-    	    	    float tex_ystep = (float)text.height / (float)(true_sector_ceil - true_sector_floor);
+    	    	    float tex_ystep = (float)text->height / (float)(true_sector_ceil - true_sector_floor);
     	    	    float ytex = (true_sector_floor-sector_floor) < 0 ? -(true_sector_floor-sector_floor)*tex_ystep : 0;
     	    	    //if (wall==0) printf("xtex: %d tex_ystep: %f xp:%f sector_ceil: %d true_sector_ceil:%d sector_floor: %d, true_sector_floor: %d \n", xtex, tex_ystep, xp, sector_ceil, true_sector_ceil, sector_floor, true_sector_floor);
-    	    	    texline(x, sector_floor, sector_ceil, text.surface, xtex, ytex, tex_ystep);
+    	    	    texline(x, sector_floor, sector_ceil, text->surface, xtex, ytex, tex_ystep);
                 }
 
 
@@ -633,6 +639,37 @@ void render_sectors() {
 
     }
 
+}
+
+
+bool load_texture(char *texture_path) {
+    Texture *t = NULL;
+    if (HM_get(&textures, texture_path, (void **)&t)) {
+    	return true;
+    }
+    errno = 0;
+    struct stat st = {0};
+    if (stat(RESOURCES_DIR, &st) == -1) {
+	mkdir(RESOURCES_DIR, 0770);
+    }
+    if (strlen(texture_path) == 0) {
+	return false;
+    }
+
+    char full_path[strlen(RESOURCES_DIR) + strlen(texture_path) + 1];
+    snprintf(full_path, sizeof(full_path), "%s%s", RESOURCES_DIR, texture_path);
+    Texture *tex = calloc(1, sizeof(Texture));
+    SDL_Surface *tex_surface = SDL_LoadSurface(full_path);
+    if (tex_surface == NULL) {
+	return false;
+    }
+    tex->surface = SDL_ConvertSurface(tex_surface, SDL_PIXELFORMAT_RGBA8888);
+    SDL_DestroySurface(tex_surface);
+    SDL_FlipSurface(tex->surface, SDL_FLIP_HORIZONTAL_AND_VERTICAL);
+    tex->width = tex->surface->w;
+    tex->height = tex->surface->h;
+    HM_insert(&textures, texture_path, tex);
+    return true;
 }
 
 
@@ -692,13 +729,20 @@ void load_map(char *file_path) {
 			break;
 		    }
 		    Wall *wall = &sec->walls[cur_wall];
-		    if (sscanf(line_buf, "%f%f%f%f%d", 
+		    char texture_path[128];
+		    if (sscanf(line_buf, "%f%f%f%f%d%127s", 
 			&wall->v1.x, &wall->v1.y,
 			&wall->v2.x, &wall->v2.y,
-			&wall->portal)  
-		    != 5) {
+			&wall->portal,
+			texture_path)
+		    != 6) {
 			SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Incorrect wall layout", file_path);
 			exit(1);
+		    }
+		    if (load_texture(texture_path)) {
+			strcpy(wall->texture, texture_path);
+		    } else {
+		    	strcpy(wall->texture, NO_TEXTURE);
 		    }
 		    cur_wall += 1;
 		}
@@ -855,6 +899,18 @@ void generate_sky() {
 }
 
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
+    textures = HM_create(2048);
+    // load default texture
+    Texture *text = calloc(1, sizeof(Texture));
+    SDL_Surface *tex_surface = SDL_LoadSurface("./resources/missing.png");
+    text->surface = SDL_ConvertSurface(tex_surface, SDL_PIXELFORMAT_RGBA8888);
+    SDL_DestroySurface(tex_surface);
+    SDL_FlipSurface(text->surface, SDL_FLIP_HORIZONTAL_AND_VERTICAL);
+    text->width = text->surface->w;
+    text->height = text->surface->h;
+    HM_insert(&textures, "missing.png", text);
+
+
     load_map("maps/test20.txt");
     window = SDL_CreateWindow("Meow", S_WIDTH, S_HEIGHT, 0);
     renderer = SDL_CreateRenderer(window, NULL);
@@ -864,11 +920,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     keyboard = SDL_GetKeyboardState(NULL);
     SDL_SetWindowRelativeMouseMode(window, true);
     generate_sky();
-    SDL_Surface *tex_surface = SDL_LoadSurface("./resources/yasser.png");
-    text.surface = SDL_ConvertSurface(tex_surface, SDL_PIXELFORMAT_RGBA8888);
-    SDL_FlipSurface(text.surface, SDL_FLIP_HORIZONTAL_AND_VERTICAL);
-    text.width = text.surface->w;
-    text.height = text.surface->h;
+
 
     if (VERBOSE_LOGS == 1) {
 	SDL_SetLogPriorities(SDL_LOG_PRIORITY_DEBUG);

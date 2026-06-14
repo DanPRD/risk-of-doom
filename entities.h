@@ -29,6 +29,7 @@ typedef struct Wall {
     Vec2 v1;
     Vec2 v2;
     int portal;
+    char texture[128];
 } Wall;
 
 typedef struct Sector {
@@ -37,7 +38,6 @@ typedef struct Sector {
     float floor, ceil;
     Wall *walls;
     bool is_inner;
-    char texture[64];
 } Sector;
 
 typedef struct SectorStackItem {
