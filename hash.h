@@ -31,6 +31,11 @@ typedef struct HashMap {
     size_t len, capacity;
 } HashMap;
 
+typedef struct HashMapIter {
+    size_t current_idx;
+    HashMapEntry *current;
+    HashMap *hm;
+} HashMapIter;
 
 // 64-bit FNV-1a
 uint64_t HM_hash(const char *key) {
@@ -149,5 +154,33 @@ void HM_destroy(HashMap *hm) {
     hm->array = NULL;
 }
 
+HashMapIter HM_CreateIter(HashMap *hm) {
+    HashMapIter i = {
+    	.current_idx = SIZE_MAX,
+    	.current = NULL,
+    	.hm = hm
+    };
+
+    return i;
+}
+
+bool HM_IterNext(HashMapIter *iter) {
+    HashMap *hm = iter->hm;
+
+    size_t i = (iter->current_idx == SIZE_MAX)? 0 : iter->current_idx + 1;
+
+
+    for (; i < hm->capacity; i++) {
+    	if (hm->array[i].status == HM_OCCUPIED) {
+    	    iter->current = &hm->array[i];
+    	    iter->current_idx = i;
+    	    return true;
+    	}
+    }
+
+    iter->current_idx = hm->len;
+    iter->current = NULL;
+    return false;
+}
 
 

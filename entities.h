@@ -29,7 +29,7 @@ typedef struct Wall {
     Vec2 v1;
     Vec2 v2;
     int portal;
-    char texture[128];
+    char texture[256];
 } Wall;
 
 typedef struct Sector {

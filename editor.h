@@ -23,6 +23,7 @@ typedef struct EWall {
     Point *v2;
     int id;
     bool show_dbg_window, is_portal;
+    char texture_name[256];
 } EWall;
 
 typedef struct ESector {
@@ -32,6 +33,7 @@ typedef struct ESector {
     bool is_inner;
     int child_sector;
 } ESector;
+
 
 void mouse_to_world(float *mx, float *my);
 
@@ -70,3 +72,5 @@ bool load_map();
 bool save_map();
 
 void reset_map();
+
+void load_textures(const char *texture_directory);

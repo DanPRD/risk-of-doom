@@ -1,16 +1,12 @@
-#include <SDL3/SDL_init.h>
-#include <errno.h>
 #include <limits.h>
 #include <string.h>
-#include <unistd.h>
-#define SDL_MAIN_USE_CALLBACKS 1
-#include <assert.h>
-#include <stdint.h>
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <float.h>
 #include <sys/stat.h>
 
+#define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include "cimgui.h"
@@ -20,6 +16,7 @@
 #include "entities.h"
 #include "maths.h"
 #include "ll.h"
+#include "hash.h"
 
 #define igGetIO igGetIO_Nil
 #define WIDTH 1280
@@ -68,6 +65,10 @@ int pointid_counter = 0;
 int wallid_counter = 0;
 int sectorid_counter = 0;
 char map_name[64];
+
+const char RESOURCES_DIR[] = "./resources/";
+const char NO_TEXTURE[] = "missing.png";
+HashMap textures = {0};
 
 // user activity variables
 static struct {
@@ -149,11 +150,16 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     renderer = SDL_CreateRenderer(window, NULL);
     texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING, WIDTH, HEIGHT);
 
+    // load available textures
+    textures = HM_create(4096);
+    load_textures(RESOURCES_DIR);
+
     // x,y coords are set to FLT_MAX when position has not been set
     state.sector_select.start = (Point){FLT_MAX, FLT_MAX, -1, 0};
     state.player.entity.pos = (Vec3){FLT_MAX, FLT_MAX, 0};
     state.player.entity.camera.yawcos = SDL_cosf(state.player.entity.camera.yaw);
     state.player.entity.camera.yawsin = SDL_sinf(state.player.entity.camera.yaw); 
+
 
     igCreateContext(NULL);
     ImGuiIO *io = igGetIO();
@@ -472,7 +478,7 @@ void add_wall_to_world(Point *new_wall_end) {
     state.adding_wall.active = false;
 }
 
-EWall *load_wall(Point *start, Point *end, bool is_portal) {
+EWall *load_wall(Point *start, Point *end, bool is_portal, const char *texture_name) {
     // check if wall exists first
     LLNode *cur = NULL;
     while (LL_iter(&state.walls, &cur)) {
@@ -490,6 +496,7 @@ EWall *load_wall(Point *start, Point *end, bool is_portal) {
 	.is_portal = is_portal,
 	.show_dbg_window = false
     };
+    strncpy(w->texture_name, texture_name, sizeof(w->texture_name));
     LL_push(&state.walls, w);
     return w;
 }
@@ -657,6 +664,36 @@ bool wall_is_under_mouse(EWall w, float mx, float my) {
     return distance <= wall_select_distance*wall_select_distance;
 }
 
+void load_textures(const char *texture_directory) {
+    struct dirent *de;
+    DIR *dr = opendir(texture_directory);
+    if (dr == NULL) return;
+
+    while ((de = readdir(dr)) != NULL) {
+	if (de->d_type == DT_DIR && (strcmp(de->d_name, ".") != 0) && (strcmp(de->d_name, "..") != 0)) {
+	    char child_dir[strlen(texture_directory) + strlen(de->d_name) + 2];
+	    snprintf(child_dir, sizeof(child_dir), "%s%s/", texture_directory, de->d_name);
+	    //printf("loading textures from %s\n", child_dir);
+	    load_textures(child_dir);
+	}
+	else if (de->d_type == DT_REG) {
+	    char file_path[strlen(texture_directory) + strlen(de->d_name) + 1];
+	    snprintf(file_path, sizeof(file_path), "%s%s", texture_directory, de->d_name);
+	    SDL_Surface *tex_surface = SDL_LoadSurface(file_path);
+	    if (tex_surface == NULL) continue;
+    	    SDL_Texture *tex_texture = SDL_CreateTextureFromSurface(renderer, tex_surface);
+    	    SDL_DestroySurface(tex_surface);
+    	    if (tex_texture == NULL) continue;
+	    ImTextureRef_c *texref = ImTextureRef_ImTextureRef_TextureID((ImTextureID)tex_texture);
+	    HM_insert(&textures, file_path, texref);
+	    //printf("loaded %s%s\n", texture_directory, de->d_name);
+
+	}
+    }
+    closedir(dr);
+    return;
+}
+
 
 // find the nearest point to the mouse position within snap range, and copy into dest buffer
 // (used for snapping to points)
@@ -700,6 +737,34 @@ void display_point_dbg(LLNode *p_node) {
     }
 
     igEnd();
+}
+
+const size_t TEX_COLS = 5;
+void texture_display_dbg(EWall *wall) {
+    size_t col_count = 0;
+    if (igTreeNode_Str("Textures")) {
+    	igPushStyleVar_Vec2(ImGuiStyleVar_FramePadding, (ImVec2_c){2,2});
+	igPushStyleVar_Float(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    	HashMapIter texture_iter = HM_CreateIter(&textures);
+    	while (HM_IterNext(&texture_iter)) {
+
+	    //highlight current selected texture
+	    bool selected_texture = strcmp(wall->texture_name, texture_iter.current->key) == 0;
+
+	    if (selected_texture) igPushStyleColor_U32(ImGuiCol_Border, 0xFF0000FF);
+
+    	    if (col_count % TEX_COLS != 0) igSameLine(0, 5.0f);
+	    if (igImageButton(texture_iter.current->key, *(ImTextureRef_c *)texture_iter.current->value, (ImVec2_c){128, 128}, (ImVec2_c){0, 0}, (ImVec2_c){1,1}, (ImVec4_c){0,0,0,0}, (ImVec4_c){1,1,1,1})) {
+	    	strncpy(wall->texture_name, texture_iter.current->key, sizeof(wall->texture_name));
+	    }
+	    col_count++;
+
+	    if (selected_texture) igPopStyleColor(1);
+
+    	}
+	igPopStyleVar(2);
+    	igTreePop();
+    }
 }
 
 void display_wall_dbg(LLNode *w_node) {
@@ -763,6 +828,8 @@ void display_wall_dbg(LLNode *w_node) {
     igSeparatorText("Flags");
     igCheckbox("Portal", &wall->is_portal);
 
+    texture_display_dbg(wall);
+
     igSeparatorText("Options");
     if (igButton("Delete", size)) {
 	remove_wall(wall);
@@ -798,6 +865,40 @@ void display_player_dbg() {
     }
 
     igEnd();
+}
+
+void display_sector_dbg(LLNode *sect_node) {
+    ESector *sect = sect_node->item;
+    ImVec2_c size = {0, 0};
+    char title[32];
+    snprintf(title, sizeof(title), "sector %lu", sect->idx);
+    igSetNextItemOpen(state.editing_sector == sect->idx, ImGuiCond_Always);
+    if (igTreeNode_Str(title)) {
+    	if (igIsItemClicked(0)) state.editing_sector = sect->idx;
+    	igDragFloat("Floor", &sect->floor, 0.5f, -FLT_MAX, +FLT_MAX, "%.1f", 0);
+	igDragFloat("Ceiling", &sect->ceil, 0.5f, -FLT_MAX, +FLT_MAX, "%.1f", 0);
+	if (igButton("Delete", size)) {
+	    state.sector_to_delete = sect_node;
+	}
+	igSameLine(0, 5.0f);
+	igCheckbox("inner", &sect->is_inner);
+	igDragInt("Child Sector", &sect->child_sector, 1, -1, INT_MAX, "%d", 0);
+	if (igTreeNode_Str("walls")) {
+	    LLNode *w_cur = NULL;
+	    while (LL_iter(&sect->walls, &w_cur)) {
+	    	EWall *w = w_cur->item;
+	    	char wall_title[32];
+	    	snprintf(wall_title, sizeof(wall_title), "wall %d", w->id);
+	    	igText(wall_title);
+	    }
+	    igTreePop();
+	}
+
+
+	igTreePop();
+    } else if (igIsItemClicked(0) && state.editing_sector == sect->idx) {
+        state.editing_sector = -1;
+    }
 }
 
 void display_editor_menu() {
@@ -840,36 +941,7 @@ void display_editor_menu() {
     igSeparatorText("Sectors");
     LLNode *cur = NULL;
     while (LL_iter(&state.sectors, &cur)) {
-    	ESector *sect = cur->item;
-    	char title[32];
-    	snprintf(title, sizeof(title), "sector %lu", sect->idx);
-    	igSetNextItemOpen(state.editing_sector == sect->idx, ImGuiCond_Always);
-    	if (igTreeNode_Str(title)) {
-    	    if (igIsItemClicked(0)) state.editing_sector = sect->idx;
-    	    igDragFloat("Floor", &sect->floor, 0.5f, -FLT_MAX, +FLT_MAX, "%.1f", 0);
-	    igDragFloat("Ceiling", &sect->ceil, 0.5f, -FLT_MAX, +FLT_MAX, "%.1f", 0);
-	    if (igButton("Delete", size)) {
-	    	state.sector_to_delete = cur;
-	    }
-	    igSameLine(0, 5.0f);
-	    igCheckbox("inner", &sect->is_inner);
-	    igDragInt("Child Sector", &sect->child_sector, 1, -1, INT_MAX, "%d", 0);
-	    if (igTreeNode_Str("walls")) {
-	    	LLNode *w_cur = NULL;
-	    	while (LL_iter(&sect->walls, &w_cur)) {
-	    	    EWall *w = w_cur->item;
-	    	    char wall_title[32];
-	    	    snprintf(wall_title, sizeof(wall_title), "wall %d", w->id);
-	    	    igText(wall_title);
-	    	}
-	    	igTreePop();
-	    }
-
-
-	    igTreePop();
-    	} else if (igIsItemClicked(0) && state.editing_sector == sect->idx) {
-            state.editing_sector = -1;
-	}
+	display_sector_dbg(cur);
     }
     igEnd();
 }
@@ -1165,7 +1237,6 @@ void reset_map() {
 
 bool load_map() {
     reset_map();
-    errno = 0;
     struct stat st = {0};
     if (stat(save_dir, &st) == -1) {
 	mkdir(save_dir, 0770);
@@ -1213,17 +1284,19 @@ bool load_map() {
 		    }
 		    Point v1, v2;
 		    int is_portal;
-		    if (sscanf(line_buf, "%f%f%f%f%d", 
+		    char texture[256];
+		    if (sscanf(line_buf, "%f%f%f%f%d%255s", 
 			&v2.x, &v2.y,
 			&v1.x, &v1.y,
-			&is_portal)
-		    != 5) {
+			&is_portal,
+			texture)
+		    != 6) {
 			SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Incorrect wall layout", map_name);
 		    	return false;
 		    }
 		    Point *p1 = add_point_to_world(v1.x, v1.y);
 		    Point *p2 = add_point_to_world(v2.x, v2.y);
-		    EWall *w = load_wall(p1, p2, is_portal != -1);
+		    EWall *w = load_wall(p1, p2, is_portal != -1, texture);
 		    printf("added point p1 %d x:%f y:%f\n", p1->id, p1->x, p1->y);
 		    printf("added point p2 %d x:%f y:%f\n", p2->id, p2->x, p2->y);
 		    printf("added wall %d v1 x:%f y:%f  v2 x:%f y:%f\n", w->id, w->v1->x, w->v1->y, w->v2->x, w->v2->y);
@@ -1258,7 +1331,6 @@ bool load_map() {
 }
 
 bool save_map() {
-    errno = 0;
     struct stat st = {0};
     if (stat(save_dir, &st) == -1) {
 	mkdir(save_dir, 0770);
@@ -1337,13 +1409,15 @@ bool save_map() {
 		    if (portal_sector != -1) break;
 		}
 	    }
+	    const char *texture_name = strlen(w->texture_name) == 0 ? NO_TEXTURE : w->texture_name;
 
-	    fprintf(fp, "%.3f %.3f %.3f %.3f %d\n", 
+	    fprintf(fp, "%.3f %.3f %.3f %.3f %d %s\n", 
 	    	w->v1->x,
 	    	w->v1->y,
 	    	w->v2->x,
 	    	w->v2->y,
-	    	portal_sector
+	    	portal_sector,
+	    	texture_name
 	    );
 
 	}

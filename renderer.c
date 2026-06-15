@@ -1,17 +1,13 @@
-#include <SDL3/SDL_log.h>
-#include <SDL3/SDL_oldnames.h>
-#include <SDL3/SDL_pixels.h>
-#include <SDL3/SDL_stdinc.h>
-#include <SDL3/SDL_surface.h>
 #include <errno.h>
 #include <math.h>
 #include <stdlib.h>
-#include <sys/stat.h>
+#include <stdio.h>
+
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3_image/SDL_image.h>
-#include <stdio.h>
+
 #include "renderer.h"
 #include "entities.h"
 #include "maths.h"
@@ -51,8 +47,7 @@ Uint32 pixels[T_WIDTH * T_HEIGHT];
 #define MAP_SCALE 5.0f
 #define NEARZ 0.0001f
 #define FARZ 128.0f
-const char RESOURCES_DIR[] = "./resources/";
-const char NO_TEXTURE[] =    "missing.png";
+const char NO_TEXTURE[] = "./resources/missing.png";
 
 // sky texture & size
 SDL_Texture *sky_tex = NULL;
@@ -647,19 +642,13 @@ bool load_texture(char *texture_path) {
     if (HM_get(&textures, texture_path, (void **)&t)) {
     	return true;
     }
-    errno = 0;
-    struct stat st = {0};
-    if (stat(RESOURCES_DIR, &st) == -1) {
-	mkdir(RESOURCES_DIR, 0770);
-    }
+
     if (strlen(texture_path) == 0) {
 	return false;
     }
 
-    char full_path[strlen(RESOURCES_DIR) + strlen(texture_path) + 1];
-    snprintf(full_path, sizeof(full_path), "%s%s", RESOURCES_DIR, texture_path);
     Texture *tex = calloc(1, sizeof(Texture));
-    SDL_Surface *tex_surface = SDL_LoadSurface(full_path);
+    SDL_Surface *tex_surface = SDL_LoadSurface(texture_path);
     if (tex_surface == NULL) {
 	return false;
     }
@@ -729,8 +718,8 @@ void load_map(char *file_path) {
 			break;
 		    }
 		    Wall *wall = &sec->walls[cur_wall];
-		    char texture_path[128];
-		    if (sscanf(line_buf, "%f%f%f%f%d%127s", 
+		    char texture_path[256];
+		    if (sscanf(line_buf, "%f%f%f%f%d%255s", 
 			&wall->v1.x, &wall->v1.y,
 			&wall->v2.x, &wall->v2.y,
 			&wall->portal,
@@ -902,13 +891,13 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     textures = HM_create(2048);
     // load default texture
     Texture *text = calloc(1, sizeof(Texture));
-    SDL_Surface *tex_surface = SDL_LoadSurface("./resources/missing.png");
+    SDL_Surface *tex_surface = SDL_LoadSurface(NO_TEXTURE);
     text->surface = SDL_ConvertSurface(tex_surface, SDL_PIXELFORMAT_RGBA8888);
     SDL_DestroySurface(tex_surface);
     SDL_FlipSurface(text->surface, SDL_FLIP_HORIZONTAL_AND_VERTICAL);
     text->width = text->surface->w;
     text->height = text->surface->h;
-    HM_insert(&textures, "missing.png", text);
+    HM_insert(&textures, NO_TEXTURE, text);
 
 
     load_map("maps/test20.txt");
