@@ -5,6 +5,7 @@
 #include <stddef.h>
 
 #define SECT_MAX_QUEUE 32
+#define TEXTURE_NAME_SIZE 256
 
 typedef struct Vec3 {
     float x, y, z;
@@ -29,7 +30,7 @@ typedef struct Wall {
     Vec2 v1;
     Vec2 v2;
     int portal;
-    char texture[256];
+    char texture[TEXTURE_NAME_SIZE];
 } Wall;
 
 typedef struct Sector {
@@ -38,6 +39,7 @@ typedef struct Sector {
     float floor, ceil;
     Wall *walls;
     bool is_inner;
+    char texture[TEXTURE_NAME_SIZE];
 } Sector;
 
 typedef struct SectorStackItem {

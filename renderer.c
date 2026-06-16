@@ -16,12 +16,12 @@
 int VERBOSE_LOGS = 0;
 
 // texture size
-#define T_WIDTH 1280
-#define T_HEIGHT 960
+#define T_WIDTH 640
+#define T_HEIGHT 360
 
 // screen size
-#define S_WIDTH 1920
-#define S_HEIGHT 1080
+#define S_WIDTH 1280
+#define S_HEIGHT 720
 
 // fixed timestep for physics/world objects
 #define TICK_RATE 128.0
@@ -48,6 +48,7 @@ Uint32 pixels[T_WIDTH * T_HEIGHT];
 #define NEARZ 0.0001f
 #define FARZ 128.0f
 const char NO_TEXTURE[] = "./resources/missing.png";
+#define FLCL_TEX_SCALE 128.0f
 
 // sky texture & size
 SDL_Texture *sky_tex = NULL;
@@ -258,11 +259,11 @@ void update_game() {
     }
 
     if (keyboard[SDL_SCANCODE_SPACE]) {
-	player.pos.z += 1.0f * DT;
+	player.pos.z += 3.0f * DT;
     }
 
     if (keyboard[SDL_SCANCODE_LSHIFT]) {
-    	player.pos.z -= 1.0f * DT;
+    	player.pos.z -= 3.0f * DT;
     }
 
     player.camera.prev_yawsin = player.camera.yawsin;
@@ -432,6 +433,9 @@ void render_sectors() {
 
 	rendered_sectors[sect->idx] += 1;
 
+	Texture *sect_text = NULL;
+	HM_get(&textures, sect->texture, (void **)&sect_text);
+
 	for (int wall = 0; wall < sect->num_walls; wall++) {
 
 	    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "WALL %d\n", wall);
@@ -532,6 +536,7 @@ void render_sectors() {
 
 	    Texture *text = NULL;
 	    HM_get(&textures, w.texture, (void **)&text);
+
             for (int x = startx; x <= endx; x++) {
             	float shade = x == startx || x == endx ? 192 : (255 - wallshade);
 
@@ -543,13 +548,63 @@ void render_sectors() {
     	    	sector_ceil = clamp(true_sector_ceil, ytop[x], ybottom[x]);
 
 		// floor
-                if (sector_floor > ytop[x]) {
-                    vline(x, ytop[x], sector_floor, FLOOR_COL);
+                if (sector_floor > ytop[x] && !sect->is_inner) {
+    	    	    int horizon = T_HEIGHT / 2.0f + lerp_player.camera.pitch;
+
+    	    	    float forward_x = -lerp_player.camera.yawcos;
+    	    	    float forward_y = -lerp_player.camera.yawsin;
+
+    	    	    float right_x = forward_y;
+    	    	    float right_y = -forward_x;
+
+    	    	    float screen_x = (2.0f * x / (float)T_WIDTH - 1.0f);
+
+    	    	    float row = (sect->floor - lerp_player.pos.z) * VFOV * T_HEIGHT;
+
+                    for (size_t y = ytop[x]; y < sector_floor; y++) {
+            	    	float dy = (horizon - y);
+
+            	    	float row_distance = row / dy;
+
+            	    	float worldx = lerp_player.pos.x + forward_x * row_distance + right_x * (screen_x * row_distance);
+
+            	    	float worldy = lerp_player.pos.y + forward_y * row_distance + right_y * (screen_x * row_distance);
+
+            	    	int tx = ((int)(worldx * FLCL_TEX_SCALE)) & 511;
+            	    	int ty = ((int)(worldy * FLCL_TEX_SCALE)) & 511;
+
+            	    	texpixel(x, y, sect_text->surface, tx, ty);
+                    }
                 }
 
                 // ceiling
-                if (sector_ceil < ybottom[x]) {
-                    vline(x, sector_ceil, ybottom[x], CEIL_COL);
+                if (sector_ceil < ybottom[x] && !sect->is_inner) {
+    	    	    int horizon = T_HEIGHT / 2.0f + lerp_player.camera.pitch;
+
+    	    	    float forward_x = -lerp_player.camera.yawcos;
+    	    	    float forward_y = -lerp_player.camera.yawsin;
+
+    	    	    float right_x = forward_y;
+    	    	    float right_y = -forward_x;
+
+    	    	    float screen_x = (2.0f * x / (float)T_WIDTH - 1.0f);
+
+    	    	    float row = (lerp_player.pos.z - sect->ceil) * VFOV * T_HEIGHT;
+
+                    for (size_t y = sector_ceil; y < ybottom[x]; y++) {
+            	    	float dy = (y - horizon);
+
+            	    	float row_distance = row / dy;
+
+            	    	float worldx = lerp_player.pos.x + forward_x * row_distance + right_x * (screen_x * row_distance);
+
+            	    	float worldy = lerp_player.pos.y + forward_y * row_distance + right_y * (screen_x * row_distance);
+
+            	    	int tx = ((int)(worldx * FLCL_TEX_SCALE)) & 511;
+            	    	int ty = ((int)(worldy * FLCL_TEX_SCALE)) & 511;
+
+            	    	texpixel(x, y, sect_text->surface, tx, ty);
+                    }
                 }
 
                 if (portal_sector >= 0) {
@@ -564,8 +619,8 @@ void render_sectors() {
     	    	    vline(x, sector_floor, portal_floor, 0x990000ff);
 
 
-    	    	    ybottom[x] = clamp(min(min(sector_ceil, portal_ceil), ybottom[x]), 0, T_HEIGHT-1);
-    	    	    ytop[x] = clamp(max(max(sector_floor, portal_floor), ytop[x]), 0, T_HEIGHT-1);
+    	    	    ybottom[x] = clamp(min(min(sector_ceil, portal_ceil), ybottom[x]), 0, T_HEIGHT);
+    	    	    ytop[x] = clamp(max(max(sector_floor, portal_floor), ytop[x]), 0, T_HEIGHT);
 
     	    	} else {
                     //vline(x, sector_floor, sector_ceil, shade_colour(WALL_COL, shade));
@@ -626,11 +681,6 @@ void render_sectors() {
 		};
 	    }
 	}
-
-
-
-
-
 
     }
 
@@ -704,7 +754,7 @@ void load_map(char *file_path) {
 		    exit(1);
 		}
 		Sector *sec = &sectors[num_sectors];
-		if (sscanf(line_buf + 1, "%lu%lu%d%f%f", &sec->idx, &sec->num_walls, &sec->inner_sector, &sec->floor, &sec->ceil) != 5) {
+		if (sscanf(line_buf + 1, "%lu%lu%d%f%f%s", &sec->idx, &sec->num_walls, &sec->inner_sector, &sec->floor, &sec->ceil, sec->texture) != 6) {
 		    SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Incorrect sector layout", file_path);
 		    exit(1);
 		}

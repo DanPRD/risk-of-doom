@@ -19,8 +19,8 @@
 #include "hash.h"
 
 #define igGetIO igGetIO_Nil
-#define WIDTH 1280
-#define HEIGHT 720
+#define WIDTH 1536
+#define HEIGHT 864
 
 
 // keybinds
@@ -67,7 +67,9 @@ int sectorid_counter = 0;
 char map_name[64];
 
 const char RESOURCES_DIR[] = "./resources/";
-const char NO_TEXTURE[] = "missing.png";
+const char NO_TEXTURE[] = "./resources/missing.png";
+#define TEX_THUMB_WIDTH 64
+#define TEX_THUMB_HEIGHT 64
 HashMap textures = {0};
 
 // user activity variables
@@ -681,8 +683,10 @@ void load_textures(const char *texture_directory) {
 	    snprintf(file_path, sizeof(file_path), "%s%s", texture_directory, de->d_name);
 	    SDL_Surface *tex_surface = SDL_LoadSurface(file_path);
 	    if (tex_surface == NULL) continue;
-    	    SDL_Texture *tex_texture = SDL_CreateTextureFromSurface(renderer, tex_surface);
+	    SDL_Surface *thumb = SDL_ScaleSurface(tex_surface, TEX_THUMB_HEIGHT, TEX_THUMB_WIDTH, SDL_SCALEMODE_NEAREST);
+    	    SDL_Texture *tex_texture = SDL_CreateTextureFromSurface(renderer, thumb);
     	    SDL_DestroySurface(tex_surface);
+    	    SDL_DestroySurface(thumb);
     	    if (tex_texture == NULL) continue;
 	    ImTextureRef_c *texref = ImTextureRef_ImTextureRef_TextureID((ImTextureID)tex_texture);
 	    HM_insert(&textures, file_path, texref);
@@ -739,8 +743,8 @@ void display_point_dbg(LLNode *p_node) {
     igEnd();
 }
 
-const size_t TEX_COLS = 5;
-void texture_display_dbg(EWall *wall) {
+const size_t TEX_COLS = 10;
+void texture_display_dbg(char *texture_name) {
     size_t col_count = 0;
     if (igTreeNode_Str("Textures")) {
     	igPushStyleVar_Vec2(ImGuiStyleVar_FramePadding, (ImVec2_c){2,2});
@@ -749,13 +753,13 @@ void texture_display_dbg(EWall *wall) {
     	while (HM_IterNext(&texture_iter)) {
 
 	    //highlight current selected texture
-	    bool selected_texture = strcmp(wall->texture_name, texture_iter.current->key) == 0;
+	    bool selected_texture = strcmp(texture_name, texture_iter.current->key) == 0;
 
-	    if (selected_texture) igPushStyleColor_U32(ImGuiCol_Border, 0xFF0000FF);
+	    if (selected_texture) igPushStyleColor_U32(ImGuiCol_Border, 0xFFFFFFFF);
 
     	    if (col_count % TEX_COLS != 0) igSameLine(0, 5.0f);
-	    if (igImageButton(texture_iter.current->key, *(ImTextureRef_c *)texture_iter.current->value, (ImVec2_c){128, 128}, (ImVec2_c){0, 0}, (ImVec2_c){1,1}, (ImVec4_c){0,0,0,0}, (ImVec4_c){1,1,1,1})) {
-	    	strncpy(wall->texture_name, texture_iter.current->key, sizeof(wall->texture_name));
+	    if (igImageButton(texture_iter.current->key, *(ImTextureRef_c *)texture_iter.current->value, (ImVec2_c){TEX_THUMB_HEIGHT, TEX_THUMB_WIDTH}, (ImVec2_c){0, 0}, (ImVec2_c){1,1}, (ImVec4_c){0,0,0,0}, (ImVec4_c){1,1,1,1})) {
+	    	strncpy(texture_name, texture_iter.current->key, TEXTURE_NAME_SIZE);
 	    }
 	    col_count++;
 
@@ -828,7 +832,7 @@ void display_wall_dbg(LLNode *w_node) {
     igSeparatorText("Flags");
     igCheckbox("Portal", &wall->is_portal);
 
-    texture_display_dbg(wall);
+    texture_display_dbg(wall->texture_name);
 
     igSeparatorText("Options");
     if (igButton("Delete", size)) {
@@ -893,6 +897,7 @@ void display_sector_dbg(LLNode *sect_node) {
 	    }
 	    igTreePop();
 	}
+	texture_display_dbg(sect->texture_name);
 
 
 	igTreePop();
@@ -902,10 +907,11 @@ void display_sector_dbg(LLNode *sect_node) {
 }
 
 void display_editor_menu() {
-    ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize;
+    ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove;
     ImVec2 wsize = {0, 0};
     bool open = true;
     igSetNextWindowSize(wsize, ImGuiCond_FirstUseEver);
+    igSetNextWindowPos((ImVec2_c){WIDTH, 0}, ImGuiCond_Always, (ImVec2_c){1, 0});
     if (!igBegin("Editor Menu", &open, flags)) {
 	igEnd();
 	return;
@@ -1195,7 +1201,7 @@ void sort_and_order_walls(ESector *sect) {
     // flip point order depending on if sector is inner or not
     cur = NULL;
     if (((signed_area > 0) && (sect->is_inner)) || ((signed_area <= 0) && (!sect->is_inner))) {
-    	printf("flipping: area:%f, is_inner:%d\n", signed_area, sect->is_inner);
+    	//printf("flipping: area:%f, is_inner:%d\n", signed_area, sect->is_inner);
     	while (LL_iter(&sect->walls, &cur)) {
     	    EWall *w = cur->item;
     	    Point *v1 = w->v1;
@@ -1269,7 +1275,7 @@ bool load_map() {
 	    case 'S': {
 		ESector *sec = create_empty_sector();
 		if (is_child) sec->is_inner = true;
-		if (sscanf(line_buf + 1, "%lu%lu%d%f%f", &sec->idx, &sec->num_walls, &sec->child_sector, &sec->floor, &sec->ceil) != 5) {
+		if (sscanf(line_buf + 1, "%lu%lu%d%f%f%s", &sec->idx, &sec->num_walls, &sec->child_sector, &sec->floor, &sec->ceil, sec->texture_name) != 6) {
 		    SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Error reading %s: Incorrect sector layout", map_name);
 		    return false;
 		}
@@ -1297,9 +1303,9 @@ bool load_map() {
 		    Point *p1 = add_point_to_world(v1.x, v1.y);
 		    Point *p2 = add_point_to_world(v2.x, v2.y);
 		    EWall *w = load_wall(p1, p2, is_portal != -1, texture);
-		    printf("added point p1 %d x:%f y:%f\n", p1->id, p1->x, p1->y);
-		    printf("added point p2 %d x:%f y:%f\n", p2->id, p2->x, p2->y);
-		    printf("added wall %d v1 x:%f y:%f  v2 x:%f y:%f\n", w->id, w->v1->x, w->v1->y, w->v2->x, w->v2->y);
+		    //printf("added point p1 %d x:%f y:%f\n", p1->id, p1->x, p1->y);
+		    //printf("added point p2 %d x:%f y:%f\n", p2->id, p2->x, p2->y);
+		    //printf("added wall %d v1 x:%f y:%f  v2 x:%f y:%f\n", w->id, w->v1->x, w->v1->y, w->v2->x, w->v2->y);
 		    LL_push(&sec->walls, w);
 		}
 		is_child = false;
@@ -1386,7 +1392,8 @@ bool save_map() {
     while (LL_iter(&state.sectors, &cur)) {
     	ESector *sect = cur->item;
     	char sect_char = (sect->is_inner ? 'C' : 'S');
-	fprintf(fp, "%c %lu %lu %d %.3f %.3f\n", sect_char, sect->idx, sect->num_walls, sect->child_sector, sect->floor, sect->ceil);
+	const char *sect_texture_name = strlen(sect->texture_name) == 0 ? NO_TEXTURE : sect->texture_name;
+	fprintf(fp, "%c %lu %lu %d %.3f %.3f %s\n", sect_char, sect->idx, sect->num_walls, sect->child_sector, sect->floor, sect->ceil,  sect_texture_name);
 	sort_and_order_walls(sect);
 	// write each wall in sector
 	LLNode *w_cur = NULL;

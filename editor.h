@@ -6,6 +6,8 @@
 
 #include "ll.h"
 
+#define TEXTURE_NAME_SIZE 256
+
 typedef struct Colour {
     Uint8 r, g, b;
 } Colour;
@@ -23,7 +25,7 @@ typedef struct EWall {
     Point *v2;
     int id;
     bool show_dbg_window, is_portal;
-    char texture_name[256];
+    char texture_name[TEXTURE_NAME_SIZE];
 } EWall;
 
 typedef struct ESector {
@@ -32,6 +34,7 @@ typedef struct ESector {
     LinkedList walls;
     bool is_inner;
     int child_sector;
+    char texture_name[TEXTURE_NAME_SIZE];
 } ESector;
 
 
