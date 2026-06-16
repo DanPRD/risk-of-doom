@@ -48,7 +48,8 @@ Uint32 pixels[T_WIDTH * T_HEIGHT];
 #define NEARZ 0.0001f
 #define FARZ 128.0f
 const char NO_TEXTURE[] = "./resources/missing.png";
-#define FLCL_TEX_SCALE 128.0f
+#define FLCL_TEX_SCALE 256.0f
+#define WALL_TEXTURE_SCALE 7.5f
 
 // sky texture & size
 SDL_Texture *sky_tex = NULL;
@@ -281,11 +282,13 @@ void vline(int x, int y_ceil, int y_floor, int colour) {
 }
 
 void texline(int x, int y_ceil, int y_floor, SDL_Surface *surface, int xtex, float ytex, float ystep) {
+    Uint32 *tex_pixels = surface->pixels;
     for (int y=y_ceil; y < y_floor; y++) {
-    	Uint32 *tex_pixels = surface->pixels;
-
 	pixels[x + y*T_WIDTH] = tex_pixels[xtex + (int)ytex*surface->w];
-	ytex = clamp(ytex + ystep, 0.0f, (float)surface->h);
+	ytex = ytex + ystep;
+	if (ytex >= surface->h) {
+	    ytex -= surface->h;
+	}
     }
 }
 
@@ -537,6 +540,31 @@ void render_sectors() {
 	    Texture *text = NULL;
 	    HM_get(&textures, w.texture, (void **)&text);
 
+
+	    // texture information 
+            float z1 = c1.y;
+    	    float z2 = c2.y;
+
+    	    float wall_dx = w2.x - w1.x;
+    	    float wall_dy = w2.y - w1.y;
+
+    	    float wall_len = SDL_sqrtf(wall_dx*wall_dx + wall_dy*wall_dy);
+
+    	    float clip1_len =
+    	    	SDL_sqrtf(
+            	    (c1.x - w1.x)*(c1.x - w1.x) +
+            	    (c1.y - w1.y)*(c1.y - w1.y));
+
+    	    float clip2_len =
+    	    	SDL_sqrtf(
+            	    (c2.x - w1.x)*(c2.x - w1.x) +
+            	    (c2.y - w1.y)*(c2.y - w1.y));
+
+    	    float u1 = (clip1_len / WALL_TEXTURE_SCALE) * (text->width - 1);
+    	    float u2 = (clip2_len / WALL_TEXTURE_SCALE) * (text->width - 1);
+
+
+	    // loop over each X line in the wall
             for (int x = startx; x <= endx; x++) {
             	float shade = x == startx || x == endx ? 192 : (255 - wallshade);
 
@@ -607,6 +635,20 @@ void render_sectors() {
                     }
                 }
 
+
+                float invz = (1.0f / z1) + xp * ((1.0f / z2) - (1.0f / z1));
+    	    	float u_over_z =
+    	    	    u1 * (1.0f / z1) +
+    	    	    xp * (
+            	    	u2 * (1.0f / z2)
+      	      	      - u1 * (1.0f / z1)
+    	    	    );
+    	    	float u = u_over_z / invz;
+    	    	int xtex = ((int)u) & (text->width - 1);
+
+
+		float tex_ystep = ((sect->ceil - sect->floor) * (float)text->height /  WALL_TEXTURE_SCALE) / (true_sector_ceil - true_sector_floor);
+
                 if (portal_sector >= 0) {
 		    int
     	    	    true_portal_floor = (int) (xp * nyfd) + nyf0 + lerp_player.camera.pitch,
@@ -614,9 +656,18 @@ void render_sectors() {
     	    	    portal_floor = clamp(true_portal_floor, ytop[x], ybottom[x]),
     	    	    portal_ceil = clamp(true_portal_ceil, ytop[x], ybottom[x]);
 
-    	    	    vline(x, portal_ceil, sector_ceil, 0x006600ff);
+    	    	    //vline(x, portal_ceil, sector_ceil, 0x006600ff);
+    	    	    
+    	    	    float t = (float)(portal_ceil - true_portal_ceil) / (float)(true_sector_ceil - true_sector_floor);
+    	    	    float world_z = sect->floor + (t * (sect->ceil - sect->floor));
+		    int ytex  = ((int)(world_z * (text->height / WALL_TEXTURE_SCALE)) & (text->height-1));
+		    texline(x, portal_ceil, sector_ceil, text->surface, xtex, ytex, tex_ystep);
 
-    	    	    vline(x, sector_floor, portal_floor, 0x990000ff);
+    	    	    //vline(x, sector_floor, portal_floor, 0x990000ff);
+    	    	    t = (float)(sector_floor - true_sector_floor) / (float)(true_sector_ceil - true_sector_floor);
+    	    	    world_z = sect->floor + (t * (sect->ceil - sect->floor));
+		    ytex  = ((int)(world_z * (text->height / WALL_TEXTURE_SCALE)) & (text->height-1));
+    	    	    texline(x, sector_floor, portal_floor, text->surface, xtex, ytex, tex_ystep);
 
 
     	    	    ybottom[x] = clamp(min(min(sector_ceil, portal_ceil), ybottom[x]), 0, T_HEIGHT);
@@ -624,48 +675,11 @@ void render_sectors() {
 
     	    	} else {
                     //vline(x, sector_floor, sector_ceil, shade_colour(WALL_COL, shade));
-                    float z1 = c1.y;
-    	    	    float z2 = c2.y;
 
-    	    	    float wall_dx = w2.x - w1.x;
-    	    	    float wall_dy = w2.y - w1.y;
-
-    	    	    float wall_len =
-    	    	    	SDL_sqrtf(wall_dx*wall_dx + wall_dy*wall_dy);
-
-    	    	    float clip1_len =
-    	    	    	SDL_sqrtf(
-            	    	    (c1.x - w1.x)*(c1.x - w1.x) +
-            	    	    (c1.y - w1.y)*(c1.y - w1.y));
-
-    	    	    float clip2_len =
-    	    	    	SDL_sqrtf(
-            	    	    (c2.x - w1.x)*(c2.x - w1.x) +
-            	    	    (c2.y - w1.y)*(c2.y - w1.y));
-
-    	    	    float u1 =
-    	    	    	(clip1_len / wall_len) * (text->width - 1);
-
-    	    	    float u2 =
-    	    	    	(clip2_len / wall_len) * (text->width - 1);
-    	    	    float invz =
-    	    	    	(1.0f / z1) +
-    	    	    	xp * ((1.0f / z2) - (1.0f / z1));
-
-    	    	    float u_over_z =
-    	    	    	u1 * (1.0f / z1) +
-    	    	    	xp * (
-            	    	    u2 * (1.0f / z2)
-      	      	      	  - u1 * (1.0f / z1)
-    	    	    	);
-
-    	    	    float u = u_over_z / invz;
-
-    	    	    int xtex = clamp((int)u, 0, text->width - 1);
-
-    	    	    float tex_ystep = (float)text->height / (float)(true_sector_ceil - true_sector_floor);
-    	    	    float ytex = (true_sector_floor-sector_floor) < 0 ? -(true_sector_floor-sector_floor)*tex_ystep : 0;
-    	    	    //if (wall==0) printf("xtex: %d tex_ystep: %f xp:%f sector_ceil: %d true_sector_ceil:%d sector_floor: %d, true_sector_floor: %d \n", xtex, tex_ystep, xp, sector_ceil, true_sector_ceil, sector_floor, true_sector_floor);
+    	    	    float t = (float)(sector_floor - true_sector_floor) / (float)(true_sector_ceil - true_sector_floor);
+    	    	    float world_z = sect->floor + t * (sect->ceil - sect->floor);
+		    int ytex  = ((int)(world_z * (text->height / WALL_TEXTURE_SCALE)) & (text->height-1));
+    	    	    //if ((sect->idx == 5) || (sect->idx == 6 && wall==0)) printf("sect: %lu xtex: %d ytex: %f tex_ystep: %f xp:%f sector_ceil: %d true_sector_ceil:%d sector_floor: %d, true_sector_floor: %d \n",sect->idx, xtex, ytex, tex_ystep, xp, sector_ceil, true_sector_ceil, sector_floor, true_sector_floor);
     	    	    texline(x, sector_floor, sector_ceil, text->surface, xtex, ytex, tex_ystep);
                 }
 
@@ -761,6 +775,7 @@ void load_map(char *file_path) {
 		sec->walls = malloc(sec->num_walls*sizeof(Wall));
 		size_t cur_wall = 0;
 		sec->is_inner = is_inner;
+		if (!load_texture(sec->texture)) strcpy(sec->texture, NO_TEXTURE);
 
 		// loop through all the sector's walls
 		while (fgets(line_buf, sizeof(line_buf), fp)) {
