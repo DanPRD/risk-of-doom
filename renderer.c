@@ -50,6 +50,7 @@ Uint32 pixels[T_WIDTH * T_HEIGHT];
 const char NO_TEXTURE[] = "./resources/missing.png";
 #define FLCL_TEX_SCALE 256.0f
 #define WALL_TEXTURE_SCALE 7.5f
+#define COL_SHADING_SCALE 0.8f
 
 // sky texture & size
 SDL_Texture *sky_tex = NULL;
@@ -281,10 +282,11 @@ void vline(int x, int y_ceil, int y_floor, int colour) {
     }
 }
 
-void texline(int x, int y_ceil, int y_floor, SDL_Surface *surface, int xtex, float ytex, float ystep) {
+void texline(int x, int y_ceil, int y_floor, SDL_Surface *surface, int xtex, float ytex, float ystep, float intensity) {
     Uint32 *tex_pixels = surface->pixels;
     for (int y=y_ceil; y < y_floor; y++) {
-	pixels[x + y*T_WIDTH] = tex_pixels[xtex + (int)ytex*surface->w];
+    	int pixelcol = shade_colour(tex_pixels[xtex + (int)ytex*surface->w], intensity);
+	pixels[x + y*T_WIDTH] = pixelcol;
 	ytex = ytex + ystep;
 	if (ytex >= surface->h) {
 	    ytex -= surface->h;
@@ -292,9 +294,10 @@ void texline(int x, int y_ceil, int y_floor, SDL_Surface *surface, int xtex, flo
     }
 }
 
-void texpixel(int x, int y, SDL_Surface *surface, int xtex, int ytex) {
+void texpixel(int x, int y, SDL_Surface *surface, int xtex, int ytex, float intensity) {
     Uint32 *tex_pixels = surface->pixels;
-    pixels[x + y*T_WIDTH] = tex_pixels[xtex + ytex*surface->w];
+    int pixelcol = shade_colour(tex_pixels[xtex + ytex*surface->w], intensity);
+    pixels[x + y*T_WIDTH] = pixelcol;
 }
 
 static inline int yaw_to_x(float angle)
@@ -507,7 +510,7 @@ void render_sectors() {
 	    }
 
 
-    	    int wallshade = 16 * (SDL_sin(SDL_atan2f(w.v2.x - w.v1.x, w.v2.y - w.v1.y)) + 1.0f);
+    	    float wallshade = 16.0f * (SDL_sin(SDL_atan2f(w.v2.x - w.v1.x, w.v2.y - w.v1.y)) + 1.0f);
 
     	    int startx = clamp(txs1, item.startx, item.endx);
     	    int endx = clamp(txs2, item.startx, item.endx);
@@ -593,6 +596,7 @@ void render_sectors() {
             	    	float dy = (horizon - y);
 
             	    	float row_distance = row / dy;
+            	    	float intensity = clamp((255.0f - (-row_distance * 8.0f * COL_SHADING_SCALE)), 0.0f, 255.0f);
 
             	    	float worldx = lerp_player.pos.x + forward_x * row_distance + right_x * (screen_x * row_distance);
 
@@ -601,7 +605,7 @@ void render_sectors() {
             	    	int tx = ((int)(worldx * FLCL_TEX_SCALE)) & 511;
             	    	int ty = ((int)(worldy * FLCL_TEX_SCALE)) & 511;
 
-            	    	texpixel(x, y, sect_text->surface, tx, ty);
+            	    	texpixel(x, y, sect_text->surface, tx, ty, intensity);
                     }
                 }
 
@@ -623,20 +627,21 @@ void render_sectors() {
             	    	float dy = (y - horizon);
 
             	    	float row_distance = row / dy;
-
-            	    	float worldx = lerp_player.pos.x + forward_x * row_distance + right_x * (screen_x * row_distance);
+            	    	float intensity = clamp((255.0f - (-row_distance * 8.0f * COL_SHADING_SCALE)), 0.0f, 255.0f);
+			float worldx = lerp_player.pos.x + forward_x * row_distance + right_x * (screen_x * row_distance);
 
             	    	float worldy = lerp_player.pos.y + forward_y * row_distance + right_y * (screen_x * row_distance);
 
             	    	int tx = ((int)(worldx * FLCL_TEX_SCALE)) & 511;
             	    	int ty = ((int)(worldy * FLCL_TEX_SCALE)) & 511;
 
-            	    	texpixel(x, y, sect_text->surface, tx, ty);
+            	    	texpixel(x, y, sect_text->surface, tx, ty, intensity);
                     }
                 }
 
 
                 float invz = (1.0f / z1) + xp * ((1.0f / z2) - (1.0f / z1));
+                float intensity = clamp((invz*(8.0f/COL_SHADING_SCALE) * 255.0f), 0.0f, 255.0f);
     	    	float u_over_z =
     	    	    u1 * (1.0f / z1) +
     	    	    xp * (
@@ -656,31 +661,26 @@ void render_sectors() {
     	    	    portal_floor = clamp(true_portal_floor, ytop[x], ybottom[x]),
     	    	    portal_ceil = clamp(true_portal_ceil, ytop[x], ybottom[x]);
 
-    	    	    //vline(x, portal_ceil, sector_ceil, 0x006600ff);
-    	    	    
     	    	    float t = (float)(portal_ceil - true_portal_ceil) / (float)(true_sector_ceil - true_sector_floor);
     	    	    float world_z = sect->floor + (t * (sect->ceil - sect->floor));
 		    int ytex  = ((int)(world_z * (text->height / WALL_TEXTURE_SCALE)) & (text->height-1));
-		    texline(x, portal_ceil, sector_ceil, text->surface, xtex, ytex, tex_ystep);
+		    texline(x, portal_ceil, sector_ceil, text->surface, xtex, ytex, tex_ystep, intensity);
 
-    	    	    //vline(x, sector_floor, portal_floor, 0x990000ff);
     	    	    t = (float)(sector_floor - true_sector_floor) / (float)(true_sector_ceil - true_sector_floor);
     	    	    world_z = sect->floor + (t * (sect->ceil - sect->floor));
 		    ytex  = ((int)(world_z * (text->height / WALL_TEXTURE_SCALE)) & (text->height-1));
-    	    	    texline(x, sector_floor, portal_floor, text->surface, xtex, ytex, tex_ystep);
+    	    	    texline(x, sector_floor, portal_floor, text->surface, xtex, ytex, tex_ystep, intensity);
 
 
     	    	    ybottom[x] = clamp(min(min(sector_ceil, portal_ceil), ybottom[x]), 0, T_HEIGHT);
     	    	    ytop[x] = clamp(max(max(sector_floor, portal_floor), ytop[x]), 0, T_HEIGHT);
 
     	    	} else {
-                    //vline(x, sector_floor, sector_ceil, shade_colour(WALL_COL, shade));
-
     	    	    float t = (float)(sector_floor - true_sector_floor) / (float)(true_sector_ceil - true_sector_floor);
     	    	    float world_z = sect->floor + t * (sect->ceil - sect->floor);
 		    int ytex  = ((int)(world_z * (text->height / WALL_TEXTURE_SCALE)) & (text->height-1));
     	    	    //if ((sect->idx == 5) || (sect->idx == 6 && wall==0)) printf("sect: %lu xtex: %d ytex: %f tex_ystep: %f xp:%f sector_ceil: %d true_sector_ceil:%d sector_floor: %d, true_sector_floor: %d \n",sect->idx, xtex, ytex, tex_ystep, xp, sector_ceil, true_sector_ceil, sector_floor, true_sector_floor);
-    	    	    texline(x, sector_floor, sector_ceil, text->surface, xtex, ytex, tex_ystep);
+    	    	    texline(x, sector_floor, sector_ceil, text->surface, xtex, ytex, tex_ystep, intensity);
                 }
 
 
