@@ -21,7 +21,7 @@ typedef struct Camera {
 } Camera;
 
 typedef struct Player {
-   Vec3 pos, prev_pos;
+   Vec3 pos, prev_pos, acceleration, velocity;
    Camera camera;
    size_t current_sector;
 } Player;

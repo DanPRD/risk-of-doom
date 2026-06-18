@@ -38,10 +38,15 @@ Uint32 pixels[T_WIDTH * T_HEIGHT];
 // player constants
 #define HFOV 1.57f
 #define VFOV 0.5f
-#define MOVE_SPEED 10.0f
+#define MOVE_SPEED 3.0f
 #define HLOOK_SPEED (4.0f)
 #define VLOOK_SPEED (200.0f*HLOOK_SPEED*(1.0f/360.0f)*T_HEIGHT)
 #define PITCH_MAX (1.1f*T_HEIGHT)
+#define STAND_HEIGHT 1.5f
+#define CROUCH_HEIGHT 1.0f
+#define HEAD_HEIGHT 0.3f
+#define GRAVITY 9.8f
+#define ACCELERATION 4.0f
 
 // rendering constants
 #define MAP_SCALE 5.0f
@@ -158,6 +163,7 @@ void move_player(float dx, float dy) {
 	Wall *wall = &sect->walls[idx];
 	if (wall->portal >= 0) {
 	    if (intersect(wall->v1.x, wall->v1.y, wall->v2.x, wall->v2.y, x, y, x+dx, y+dy)) {
+
 		player.current_sector = wall->portal;
 	    }
 	}
@@ -220,6 +226,7 @@ void move_player(float dx, float dy) {
                        - ((player.pos.y - w->v1.y) * (w->v2.x - w->v1.x));
             if (side > 0) { in = false; break; }
         }
+
         if (in) { player.current_sector = id; return; }
         for (int i = 0; i < s->num_walls; i++) {
             if (s->walls[i].portal >= 0)
@@ -235,6 +242,10 @@ void update_game() {
     player.camera.prev_yaw = player.camera.yaw;
     player.camera.prev_pitch = player.camera.pitch;
     player.prev_pos = player.pos;
+
+    float leg_height = keyboard[SDL_SCANCODE_LSHIFT] ? CROUCH_HEIGHT : STAND_HEIGHT;
+    player.pos.z = clamp(player.pos.z + (player.velocity.z * DT), sectors[player.current_sector].floor + leg_height, sectors[player.current_sector].ceil - HEAD_HEIGHT);
+    player.velocity.z -= GRAVITY * DT;
 
     float mousedx, mousedy;
     SDL_GetRelativeMouseState(&mousedx, &mousedy);
@@ -261,11 +272,11 @@ void update_game() {
     }
 
     if (keyboard[SDL_SCANCODE_SPACE]) {
-	player.pos.z += 3.0f * DT;
+	if (player.pos.z == (sectors[player.current_sector].floor + leg_height)) player.velocity.z = ACCELERATION;
     }
 
     if (keyboard[SDL_SCANCODE_LSHIFT]) {
-    	player.pos.z -= 3.0f * DT;
+    	if (player.pos.z == (sectors[player.current_sector].floor + leg_height)) player.velocity.z = -ACCELERATION;
     }
 
     player.camera.prev_yawsin = player.camera.yawsin;
