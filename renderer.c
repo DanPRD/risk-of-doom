@@ -175,6 +175,7 @@ void move_player(float dx, float dy) {
 	if (PointSide(x+dx, y+dy, wall->v1.x, wall->v1.y, wall->v2.x, wall->v2.y) > 0) {
 	    if (wall->portal >= 0) {
 		player.current_sector = wall->portal;
+		break;
 	    } else {
 	    	// vector projection (sliding along wall)
 	    	// float wdx = wall->v2.x - wall->v1.x, wdy = wall->v2.y - wall->v1.y;
@@ -390,8 +391,8 @@ void render_sectors() {
     }
 
 
-    //debug_print_player(&player);
-    //debug_print_player(&lerp_player);
+    debug_print_player(&player);
+    debug_print_player(&lerp_player);
 
     SectorStack stack = {
 	.items = {},
