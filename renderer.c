@@ -7,6 +7,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3_image/SDL_image.h>
+#include <SDL3_ttf/SDL_ttf.h>
 
 #include "renderer.h"
 #include "entities.h"
@@ -38,7 +39,7 @@ Uint32 pixels[T_WIDTH * T_HEIGHT];
 // player constants
 #define HFOV 1.57f
 #define VFOV 0.5f
-#define MOVE_SPEED 3.0f
+#define MOVE_SPEED 4.0f
 #define HLOOK_SPEED (4.0f)
 #define VLOOK_SPEED (200.0f*HLOOK_SPEED*(1.0f/360.0f)*T_HEIGHT)
 #define PITCH_MAX (1.1f*T_HEIGHT)
@@ -56,6 +57,10 @@ const char NO_TEXTURE[] = "./resources/missing.png";
 #define FLCL_TEX_SCALE 256.0f
 #define WALL_TEXTURE_SCALE 7.5f
 #define COL_SHADING_SCALE 0.8f
+
+// 2D rendering constants
+#define FONT_SIZE 24.0f
+#define BORDER_SIZE 4.0f
 
 // sky texture & size
 SDL_Texture *sky_tex = NULL;
@@ -75,6 +80,8 @@ double time_elapsed = 0.0;
 SDL_Window *window = NULL;
 SDL_Renderer *renderer = NULL;
 SDL_Texture *texture = NULL;
+TTF_TextEngine *ttf_engine = NULL;
+TTF_Font *ttf_font = NULL;
 
 Player player;
 Player lerp_player; // used for rendering independant of tick rate
@@ -366,6 +373,33 @@ Vec2 rotate(Vec2 v, float a) {
     	(v.x * SDL_cos(a)) - (v.y * SDL_sin(a)),
     	(v.x * SDL_sin(a)) + (v.y * SDL_cos(a))
     };
+}
+
+
+// use for 2D rendering of the GUI, not 2.5D rendering! (becuase this pre-transforms it for direct SDL renderer drawing onto the screen texture, not the smaller pixel texture)
+bool world3_to_scr(Vec3 v, Vec2 *dst) {
+    Vec2 wc = world_to_camera(*(Vec2 *)&v);
+    float angle = normalize_angle(SDL_atan2(wc.y, wc.x) - (PI/2.0f));
+
+    if (wc.y < NEARZ) {
+    	return false;
+    }
+
+    int sx = scr_angle_to_x(angle);
+
+    float sy = ifnan((VFOV * T_HEIGHT) / wc.y, 1e10);
+    int rsy = ((T_HEIGHT / 2) + (int) ((v.z - lerp_player.pos.z) * sy)) + (int)lerp_player.camera.pitch;
+    rsy = T_HEIGHT - rsy;
+    sx = T_WIDTH - sx;
+    rsy *= S_HEIGHT/ T_HEIGHT;
+    sx *= S_WIDTH / T_WIDTH;
+
+    *dst = (Vec2){
+	sx,
+	rsy
+    };
+
+    return true;
 }
 
 
@@ -855,6 +889,22 @@ void unload_map() {
 }
 
 
+void render_itembox(Vec3 coords) {
+    Vec2 scr_coords = {0};
+    if (!world3_to_scr(coords, &scr_coords)) {
+    	return;
+    }
+    SDL_FRect rect_border = {scr_coords.x, scr_coords.y, S_WIDTH/4.0f, S_HEIGHT/5.0f};
+    SDL_FRect rect_content = {scr_coords.x+BORDER_SIZE, scr_coords.y+BORDER_SIZE, S_WIDTH/4.0f - BORDER_SIZE*2, S_HEIGHT/5.0f - BORDER_SIZE*2};
+    SDL_SetRenderDrawColor(renderer, 255,0,0,255);
+    SDL_RenderFillRect(renderer, &rect_border);
+    SDL_SetRenderDrawColor(renderer, 33, 33, 33, 255);
+    SDL_RenderFillRect(renderer, &rect_content);
+    TTF_Text *text = TTF_CreateText(ttf_engine, ttf_font, "SAMPLE TEXT", 0);
+    TTF_SetTextColor(text, 255, 0 ,0, 255);
+    bool suc = TTF_DrawRendererText(text, scr_coords.x+BORDER_SIZE*2, scr_coords.y+BORDER_SIZE*2);
+}
+
 
 void render_game() {
     float alpha = (float)(time_elapsed / DT);
@@ -902,6 +952,7 @@ void render_game() {
     }
     SDL_UnlockTexture(texture);
     SDL_RenderTextureRotated(renderer, texture, NULL, NULL, 0.0, NULL, SDL_FLIP_HORIZONTAL_AND_VERTICAL);
+    render_itembox((Vec3){33,15.2,2.5});
     SDL_RenderPresent(renderer);
 }
 
@@ -981,6 +1032,15 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     window = SDL_CreateWindow("Meow", S_WIDTH, S_HEIGHT, 0);
     renderer = SDL_CreateRenderer(window, NULL);
     texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING, T_WIDTH, T_HEIGHT);
+    TTF_Init();
+    ttf_engine = TTF_CreateRendererTextEngine(renderer);
+    if (ttf_engine == NULL) {
+    	printf("%s\n", SDL_GetError());
+    }
+    ttf_font = TTF_OpenFont("./resources/fonts/nokiafc22.ttf", 16);
+    if (ttf_font == NULL) {
+    	printf("%s\n", SDL_GetError());
+    }
     fps_last = SDL_GetTicks();
     time_last = SDL_GetPerformanceCounter();
     keyboard = SDL_GetKeyboardState(NULL);
