@@ -1,3 +1,5 @@
+#include <SDL3/SDL_log.h>
+#include <SDL3/SDL_timer.h>
 #include <errno.h>
 #include <math.h>
 #include <stdlib.h>
@@ -14,7 +16,7 @@
 #include "maths.h"
 #include "hash.h"
 
-int VERBOSE_LOGS = 0;
+int VERBOSE_LOGS = 1;
 
 // texture size
 #define T_WIDTH 640
@@ -425,8 +427,8 @@ void render_sectors() {
     }
 
 
-    debug_print_player(&player);
-    debug_print_player(&lerp_player);
+    //debug_print_player(&player);
+    //debug_print_player(&lerp_player);
 
     SectorStack stack = {
 	.items = {},
@@ -468,29 +470,34 @@ void render_sectors() {
 	    };
 	}
 
+	int old_ytop[T_WIDTH];
+	int old_ybottom[T_WIDTH];
 	// reset y bounds so they arent clipped by portals
 	if (sect->is_inner) {
     	    for (int i = 0; i < T_WIDTH; i++) {
+    	    	old_ytop[i] = ytop[i];
+    	    	old_ybottom[i] = ybottom[i];
     	    	ytop[i]    = 0;
     	    	ybottom[i] = T_HEIGHT;
     	    }
 	}
 
 
-	if (rendered_sectors[sect->idx] == 3) {
+	if (rendered_sectors[sect->idx]) {
 	    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "\n\n\nskipped sector %lu\n", sect->idx);
 	    continue;
 	}
 
 
-	rendered_sectors[sect->idx] += 1;
+	SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "\nRendering sector %lu\n", sect->idx);
+	rendered_sectors[sect->idx] = 1;
 
 	Texture *sect_text = NULL;
 	HM_get(&textures, sect->texture, (void **)&sect_text);
 
 	for (int wall = 0; wall < sect->num_walls; wall++) {
 
-	    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "WALL %d\n", wall);
+	    //SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "WALL %d\n", wall);
 	    Wall w = sect->walls[wall];
 	    Vec2 w1 = world_to_camera(w.v1);
 	    Vec2 w2 = world_to_camera(w.v2);
@@ -742,6 +749,12 @@ void render_sectors() {
 	    }
 	}
 
+	if (sect->is_inner) {
+    	    for (int i = 0; i < T_WIDTH; i++) {
+    	    	ytop[i]    = old_ytop[i];
+    	    	ybottom[i] = old_ybottom[i];
+    	    }
+	}
     }
 
 }
@@ -1087,7 +1100,6 @@ void calc_fps() {
 
 SDL_AppResult SDL_AppIterate(void *appstate) {
     SDL_RenderClear(renderer);
-
     nframes++;
     calc_fps();
 
