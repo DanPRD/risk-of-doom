@@ -1041,8 +1041,8 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     HM_insert(&textures, NO_TEXTURE, text);
 
 
-    load_map("maps/test20.txt");
-    window = SDL_CreateWindow("Meow", S_WIDTH, S_HEIGHT, 0);
+    load_map("maps/level_1.txt");
+    window = SDL_CreateWindow("Renderer", S_WIDTH, S_HEIGHT, 0);
     renderer = SDL_CreateRenderer(window, NULL);
     texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING, T_WIDTH, T_HEIGHT);
     TTF_Init();
